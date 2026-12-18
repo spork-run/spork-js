@@ -54,8 +54,12 @@ export async function verifyWebhookSignature(
     if (eq <= 0) continue;
     const k = part.slice(0, eq).trim();
     const v = part.slice(eq + 1).trim();
-    if (k === 't' && /^\d+$/.test(v)) ts = Number(v);
-    if (k === 'v1' && /^[0-9a-f]{64}$/i.test(v) && signatures.length < 5) {
+    if (k === 't') {
+      if (ts !== null || !/^[0-9]+$/.test(v)) return false;
+      const parsed = Number(v);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) return false;
+      ts = parsed;
+    } else if (k === 'v1' && /^[0-9a-f]{64}$/i.test(v) && signatures.length < 5) {
       signatures.push(v.toLowerCase());
     }
   }

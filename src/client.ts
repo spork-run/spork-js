@@ -166,12 +166,19 @@ export class SporkClient {
   private readonly autoIdempotencyKey: boolean;
 
   constructor(options: SporkClientOptions = {}) {
-    const rawKey = (options.apiKey ?? readEnvApiKey() ?? '').trim();
+    const rawKey = (options.apiKey ?? readEnvApiKey() ?? '').replace(/^[ \t]+|[ \t]+$/g, '');
     if (!rawKey) {
       throw new Error('SporkClient requires an apiKey (or SPORK_API_KEY env var).');
     }
+    if (/[\x00-\x1f\x7f]/.test(rawKey)) {
+      throw new Error('SporkClient apiKey must not contain control characters.');
+    }
     this.apiKey = rawKey;
-    const url = new URL((options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, ''));
+    const rawBaseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
+    if (/[\x00-\x1f\x7f]/.test(rawBaseUrl)) {
+      throw new Error('SporkClient baseUrl must not contain control characters.');
+    }
+    const url = new URL(rawBaseUrl.trim().replace(/\/+$/, ''));
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
       throw new Error('SporkClient baseUrl must use https:// or http://.');
     }
@@ -229,7 +236,7 @@ export class SporkClient {
           return res;
         }
         const retryAfterSec = parseRetryAfter(res.headers.get('retry-after'));
-        if (res.status === 429 && retryAfterSec !== null && retryAfterSec > 30) {
+        if (retryAfterSec !== null && retryAfterSec > 30) {
           return res;
         }
         await res.body?.cancel().catch(() => {});

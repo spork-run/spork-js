@@ -369,3 +369,41 @@ test('14. batch stops pulling items on first failure, batchSettled preserves par
   assert.equal(typeof cjs.SporkClient, 'function');
   assert.equal(typeof cjs.batchSettled, 'function');
 });
+
+test('15. Ephyra parity: 503 huge Retry-After bails immediately, strict webhook t=, and CRLF apiKey/baseUrl guards', async () => {
+  // Constructor rejects control chars in apiKey and baseUrl
+  assert.throws(() => new SporkClient({ apiKey: 'spork_live_abc\r\nX-Evil: 1' }), /control characters/i);
+  assert.throws(() => new SporkClient({ apiKey: 'spork_live_abc\0null' }), /control characters/i);
+  assert.throws(() => new SporkClient({ apiKey: 'spork_live_abc', baseUrl: 'https://api.spork.run\r\n' }), /control characters/i);
+
+  // 503 with Retry-After > 30s must bail immediately on attempt 1 without sleeping
+  let calls = 0;
+  const start = Date.now();
+  const c503 = new SporkClient({
+    apiKey: 'spork_live_abc',
+    maxRetries: 2,
+    fetchImpl: async () => {
+      calls++;
+      return new Response(JSON.stringify({ error: 'service_maintenance', message: 'maintenance' }), {
+        status: 503,
+        headers: { 'content-type': 'application/json', 'retry-after': '86400' },
+      });
+    },
+  });
+  await assert.rejects(
+    () => c503.getBalance(),
+    (err) => err instanceof SporkApiError && err.status === 503 && err.retryAfterSeconds === 86400
+  );
+  assert.equal(calls, 1, '503 with Retry-After > 30 must not retry');
+  assert.ok(Date.now() - start < 2000, '503 with Retry-After > 30 must not sleep');
+
+  // Strict webhook t=: reject duplicate t=, malformed t=, + prefix, and unsafe integer
+  const secret = 'whsec_strict';
+  const now = 1_760_000_000;
+  const body = '{"event":"job.succeeded"}';
+  const sig = crypto.createHmac('sha256', secret).update(`${now}.${body}`).digest('hex');
+  assert.equal(await verifyWebhookSignature(body, `t=${now},t=${now},v1=${sig}`, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, `t=bad,t=${now},v1=${sig}`, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, `t=+${now},v1=${sig}`, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, `t=99999999999999999999,v1=${sig}`, secret, 300, now), false);
+});
