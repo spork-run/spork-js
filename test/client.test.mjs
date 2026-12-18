@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { SporkClient, SporkApiError, verifyWebhookSignature } from '../dist/index.js';
+import { AspectRatio, FluxModel, SporkClient, SporkApiError, Tool, verifyWebhookSignature } from '../dist/index.js';
 
 function jsonResponse(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -153,11 +153,14 @@ test('deleteJob calls DELETE /v1/jobs/:id and listJobs builds query params', asy
     apiKey: 'spork_live_abc123',
     fetchImpl: async (url, init) => {
       seen.push(`${init.method} ${url}`);
-      return jsonResponse({ deleted: true, job_id: 'job_99', jobs: [], next_cursor: null });
+      return jsonResponse({ purged: true, job_id: 'job_99', r2_deleted: true, jobs: [], next_cursor: null });
     },
   });
-  await client.listJobs({ limit: 10, tool: 'screenshot', status: 'succeeded' });
-  await client.deleteJob('job_99');
+  await client.listJobs({ limit: 10, tool: Tool.SCREENSHOT, status: 'succeeded' });
+  const purged = await client.deleteJob('job_99');
+  assert.equal(purged.purged, true);
+  assert.equal(FluxModel.KLEIN_4B, 'klein-4b');
+  assert.equal(AspectRatio.R_16_9, '16:9');
   assert.equal(seen[0], 'GET https://api.spork.run/v1/jobs?limit=10&tool=screenshot&status=succeeded');
   assert.equal(seen[1], 'DELETE https://api.spork.run/v1/jobs/job_99');
 });

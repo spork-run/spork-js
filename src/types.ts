@@ -1,224 +1,35 @@
-export type SporkToolName =
-  | 'bg_remove'
-  | 'image_transform'
-  | 'html_to_pdf'
-  | 'screenshot'
-  | 'url_to_markdown'
-  | 'url_to_json'
-  | 'transcribe'
-  | 'image_generate';
+// Generated from OpenAPI 0.8.0 (fcf704e4e868). Do not edit manually.
 
-export type FluxModel = 'klein-4b' | 'klein-9b' | 'dev';
-
-export type AspectRatio =
-  | '1:1'
-  | '16:9'
-  | '9:16'
-  | '4:3'
-  | '3:4'
-  | '3:2'
-  | '2:3'
-  | '4:5'
-  | '5:4'
-  | '21:9';
-
-export type ImageResolution = 'standard' | 'hd';
-export type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
-export type WaitUntil = 'load' | 'domcontentloaded' | 'networkidle0' | 'networkidle2';
-
-export interface CookieInput {
-  name: string;
-  value: string;
-  domain?: string;
-  path?: string;
-  url?: string;
-  expires?: number;
-  httpOnly?: boolean;
-  secure?: boolean;
-  sameSite?: 'Strict' | 'Lax' | 'None';
-}
-
-export interface BasicAuthInput {
-  username: string;
-  password: string;
-}
-
-export interface BrowserOptions {
-  wait_for_selector?: string;
-  delay_ms?: number;
-  timeout_ms?: number;
-  headers?: Record<string, string>;
-  cookies?: CookieInput[];
-  basic_auth?: BasicAuthInput;
-  user_agent?: string;
-  hide_selectors?: string[];
-  css?: string;
-  block_ads?: boolean;
-}
-
-export interface BgRemoveInput {
+export interface RemoveBackgroundRequest {
   image_url?: string;
-  image_file_b64?: string;
-  format?: 'image/png' | 'image/webp' | 'image/jpeg' | 'png' | 'webp' | 'jpeg' | 'jpg' | 'auto';
+  format?: "image/png" | "image/webp" | "image/jpeg" | "png" | "webp" | "jpeg" | "jpg" | "auto";
   width?: number;
   height?: number;
-  fit?: 'scale-down' | 'contain' | 'cover';
+  fit?: "scale-down" | "contain" | "cover";
   quality?: number;
   bg_color?: string;
   bg_image_url?: string;
   crop?: boolean;
   crop_margin?: number | string;
-  store?: boolean;
-  webhook_url?: string;
-}
-
-export interface ImageTransformInput {
-  image_url?: string;
+  size?: "preview" | "small" | "regular" | "medium" | "hd" | "full" | "4k" | "50MP" | "auto";
+  channels?: "rgba";
+  type?: "auto" | "person" | "product" | "car" | "animal" | "graphic" | "transportation";
+  type_level?: "1" | "2" | "none" | "latest";
+  semitransparency?: boolean;
+  add_shadow?: boolean;
+  shadow_type?: string;
+  shadow_opacity?: number | string;
+  roi?: string;
+  scale?: string;
+  position?: string;
   image_file_b64?: string;
-  width?: number;
-  height?: number;
-  fit?: 'scale-down' | 'contain' | 'cover' | 'crop' | 'pad' | 'scale-up';
-  format?: 'png' | 'jpeg' | 'webp' | 'avif';
-  quality?: number;
-  background?: string;
-  rotate?: number;
-  blur?: number;
-  sharpen?: number;
-  upscale?: boolean;
-  watermark_url?: string;
-  watermark_position?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center' | 'tile';
-  watermark_opacity?: number;
-  watermark_width?: number;
-  watermark_padding?: number;
   store?: boolean;
   webhook_url?: string;
 }
 
-export interface PdfMargin {
-  top?: string;
-  right?: string;
-  bottom?: string;
-  left?: string;
-}
-
-export interface PdfInput extends BrowserOptions {
-  url?: string;
-  html?: string;
-  format?: string;
-  landscape?: boolean;
-  print_background?: boolean;
-  wait_until?: WaitUntil;
-  block_banners?: boolean;
-  margin?: PdfMargin;
-  scale?: number;
-  page_ranges?: string;
-  width?: string;
-  height?: string;
-  header_html?: string;
-  footer_html?: string;
-  prefer_css_page_size?: boolean;
-  media?: 'screen' | 'print';
-  store?: boolean;
-  webhook_url?: string;
-}
-
-export interface ScreenshotClip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface ScreenshotInput extends BrowserOptions {
-  url?: string;
-  html?: string;
-  full_page?: boolean;
-  viewport_preset?: ViewportPreset;
-  width?: number;
-  height?: number;
-  device_scale_factor?: number;
-  omit_background?: boolean;
-  block_banners?: boolean;
-  wait_until?: WaitUntil;
-  quality?: number;
-  type?: 'png' | 'jpeg' | 'webp';
-  selector?: string;
-  clip?: ScreenshotClip;
-  scroll_page?: boolean;
-  media?: 'screen' | 'print';
-  store?: boolean;
-  webhook_url?: string;
-}
-
-export interface MarkdownInput extends BrowserOptions {
-  url: string;
-  source?: 'auto' | 'page' | 'document';
-  only_main_content?: boolean;
-  store?: boolean;
-  webhook_url?: string;
-}
-
-export interface UrlJsonInput extends BrowserOptions {
-  url: string;
-  schema: Record<string, unknown>;
-  instructions?: string;
-  store?: boolean;
-  webhook_url?: string;
-}
-
-export interface TranscribeInput {
-  audio_url?: string;
-  audio_b64?: string;
-  language?: string;
-  task?: 'transcribe' | 'translate';
-  vad_filter?: boolean;
-  timestamps?: 'none' | 'segment' | 'word';
-  response_format?: 'json' | 'text' | 'srt' | 'vtt';
-  prompt?: string;
-  prefix?: string;
-  timestamp_offset_seconds?: number;
-  response?: 'json' | 'raw';
-  store?: boolean;
-  webhook_url?: string;
-}
-
-export interface ImageGenerateInput {
-  prompt: string;
-  model?: FluxModel;
-  aspect_ratio?: AspectRatio;
-  resolution?: ImageResolution;
-  width?: number;
-  height?: number;
-  transparent_background?: boolean;
-  steps?: number;
-  seed?: number;
-  reference_image_urls?: string[];
-  store?: boolean;
-  webhook_url?: string;
-}
-
-export interface EstimateItemInput {
-  tool: SporkToolName;
-  quantity?: number;
-  model?: FluxModel;
-  full_page?: boolean;
-  duration_seconds?: number;
-  width?: number;
-  height?: number;
-  aspect_ratio?: AspectRatio;
-  resolution?: ImageResolution;
-  transparent_background?: boolean;
-  steps?: number;
-  reference_images?: number;
-}
-
-export interface EstimateInput extends Partial<EstimateItemInput> {
-  items?: EstimateItemInput[];
-}
-
-export interface MediaJobResponse {
+export interface RemoveBackgroundResponse {
   job_id: string;
-  status: string;
+  status: "succeeded";
   idempotent_replay: boolean;
   url: string | null;
   expires_at: string | null;
@@ -229,18 +40,190 @@ export interface MediaJobResponse {
   latency_ms: number;
 }
 
-export interface ImageGenerateJobResponse extends MediaJobResponse {
-  model: FluxModel;
-  width: number;
-  height: number;
-  aspect_ratio?: AspectRatio;
-  seed?: number;
-  transparent_background?: boolean;
+export interface TransformImageRequest {
+  image_url?: string;
+  width?: number;
+  height?: number;
+  fit?: "scale-down" | "contain" | "cover" | "crop" | "pad" | "scale-up";
+  format?: "png" | "jpeg" | "webp" | "avif";
+  quality?: number;
+  background?: string;
+  rotate?: number;
+  blur?: number;
+  sharpen?: number;
+  upscale?: boolean;
+  watermark_url?: string;
+  watermark_position?: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "center" | "tile";
+  watermark_opacity?: number;
+  watermark_width?: number;
+  watermark_padding?: number;
+  image_file_b64?: string;
+  store?: boolean;
+  webhook_url?: string;
 }
 
-export interface MarkdownJobResponse {
+export interface TransformImageResponse {
   job_id: string;
-  status: string;
+  status: "succeeded";
+  idempotent_replay: boolean;
+  url: string | null;
+  expires_at: string | null;
+  content_type: string;
+  output_bytes: number;
+  credits_used: number;
+  balance_remaining: number;
+  latency_ms: number;
+}
+
+export interface HtmlToPdfRequest {
+  url?: string;
+  html?: string;
+  format?: string;
+  landscape?: boolean;
+  print_background?: boolean;
+  wait_until?: "load" | "domcontentloaded" | "networkidle0" | "networkidle2";
+  block_banners?: boolean;
+  margin?: {
+    top?: string;
+    right?: string;
+    bottom?: string;
+    left?: string;
+  };
+  scale?: number;
+  page_ranges?: string;
+  width?: string;
+  height?: string;
+  header_html?: string;
+  footer_html?: string;
+  prefer_css_page_size?: boolean;
+  media?: "screen" | "print";
+  wait_for_selector?: string;
+  delay_ms?: number;
+  timeout_ms?: number;
+  headers?: Record<string, string>;
+  cookies?: Array<{
+    name: string;
+    value: string;
+    domain?: string;
+    path?: string;
+    secure?: boolean;
+    http_only?: boolean;
+  }>;
+  basic_auth?: {
+    username: string;
+    password: string;
+  };
+  user_agent?: string;
+  hide_selectors?: string[];
+  css?: string;
+  block_ads?: boolean;
+  store?: boolean;
+  webhook_url?: string;
+}
+
+export interface HtmlToPdfResponse {
+  job_id: string;
+  status: "succeeded";
+  idempotent_replay: boolean;
+  url: string | null;
+  expires_at: string | null;
+  content_type: string;
+  output_bytes: number;
+  credits_used: number;
+  balance_remaining: number;
+  latency_ms: number;
+}
+
+export interface ScreenshotWebsiteRequest {
+  url?: string;
+  html?: string;
+  full_page?: boolean;
+  viewport_preset?: "desktop" | "tablet" | "mobile";
+  width?: number;
+  height?: number;
+  device_scale_factor?: number;
+  omit_background?: boolean;
+  block_banners?: boolean;
+  wait_until?: "load" | "domcontentloaded" | "networkidle0" | "networkidle2";
+  quality?: number;
+  type?: "png" | "jpeg" | "webp";
+  selector?: string;
+  clip?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  scroll_page?: boolean;
+  media?: "screen" | "print";
+  wait_for_selector?: string;
+  delay_ms?: number;
+  timeout_ms?: number;
+  headers?: Record<string, string>;
+  cookies?: Array<{
+    name: string;
+    value: string;
+    domain?: string;
+    path?: string;
+    secure?: boolean;
+    http_only?: boolean;
+  }>;
+  basic_auth?: {
+    username: string;
+    password: string;
+  };
+  user_agent?: string;
+  hide_selectors?: string[];
+  css?: string;
+  block_ads?: boolean;
+  store?: boolean;
+  webhook_url?: string;
+}
+
+export interface ScreenshotWebsiteResponse {
+  job_id: string;
+  status: "succeeded";
+  idempotent_replay: boolean;
+  url: string | null;
+  expires_at: string | null;
+  content_type: string;
+  output_bytes: number;
+  credits_used: number;
+  balance_remaining: number;
+  latency_ms: number;
+}
+
+export interface UrlToMarkdownRequest {
+  url: string;
+  source?: "auto" | "page" | "document";
+  only_main_content?: boolean;
+  wait_for_selector?: string;
+  delay_ms?: number;
+  timeout_ms?: number;
+  headers?: Record<string, string>;
+  cookies?: Array<{
+    name: string;
+    value: string;
+    domain?: string;
+    path?: string;
+    secure?: boolean;
+    http_only?: boolean;
+  }>;
+  basic_auth?: {
+    username: string;
+    password: string;
+  };
+  user_agent?: string;
+  hide_selectors?: string[];
+  css?: string;
+  block_ads?: boolean;
+  store?: boolean;
+  webhook_url?: string;
+}
+
+export interface UrlToMarkdownResponse {
+  job_id: string;
+  status: "succeeded";
   idempotent_replay: boolean;
   markdown: string;
   url: string | null;
@@ -250,11 +233,39 @@ export interface MarkdownJobResponse {
   latency_ms: number;
 }
 
-export interface UrlJsonJobResponse<TData = Record<string, unknown>> {
+export interface UrlToJsonRequest {
+  url: string;
+  schema: Record<string, unknown>;
+  instructions?: string;
+  wait_for_selector?: string;
+  delay_ms?: number;
+  timeout_ms?: number;
+  headers?: Record<string, string>;
+  cookies?: Array<{
+    name: string;
+    value: string;
+    domain?: string;
+    path?: string;
+    secure?: boolean;
+    http_only?: boolean;
+  }>;
+  basic_auth?: {
+    username: string;
+    password: string;
+  };
+  user_agent?: string;
+  hide_selectors?: string[];
+  css?: string;
+  block_ads?: boolean;
+  store?: boolean;
+  webhook_url?: string;
+}
+
+export interface UrlToJsonResponse {
   job_id: string;
-  status: string;
+  status: "succeeded";
   idempotent_replay: boolean;
-  data: TData;
+  data: Record<string, unknown>;
   url: string | null;
   expires_at: string | null;
   credits_used: number;
@@ -262,29 +273,45 @@ export interface UrlJsonJobResponse<TData = Record<string, unknown>> {
   latency_ms: number;
 }
 
-export interface TranscribeWord {
-  word: string;
-  start: number;
-  end: number;
+export interface TranscribeAudioRequest {
+  audio_url?: string;
+  language?: string;
+  task?: "transcribe" | "translate";
+  vad_filter?: boolean;
+  timestamps?: "none" | "segment" | "word";
+  response_format?: "json" | "text" | "srt" | "vtt";
+  prompt?: string;
+  prefix?: string;
+  timestamp_offset_seconds?: number;
+  audio_b64?: string;
+  response?: "json" | "binary" | "raw";
+  store?: boolean;
+  webhook_url?: string;
 }
 
-export interface TranscribeSegment {
-  id?: number;
-  start: number;
-  end: number;
-  text: string;
-}
-
-export interface TranscribeJobResponse {
+export interface TranscribeAudioResponse {
   job_id: string;
-  status: string;
+  status: "succeeded";
   idempotent_replay: boolean;
   text: string;
-  format?: 'json' | 'text' | 'srt' | 'vtt';
+  format?: "json" | "text" | "srt" | "vtt";
   srt?: string;
   vtt?: string;
-  segments?: TranscribeSegment[];
-  words?: TranscribeWord[];
+  segments?: Array<{
+    start: number;
+    end: number;
+    text: string;
+    words?: Array<{
+      word: string;
+      start: number;
+      end: number;
+    }>;
+  }>;
+  words?: Array<{
+    word: string;
+    start: number;
+    end: number;
+  }>;
   duration_seconds: number;
   language: string | null;
   url: string | null;
@@ -294,17 +321,100 @@ export interface TranscribeJobResponse {
   latency_ms: number;
 }
 
-export interface BinaryResult {
-  bytes: Uint8Array;
-  contentType: string;
-  jobId: string | null;
-  creditsCharged: number;
-  resultUrl: string | null;
+export interface GenerateImageRequest {
+  prompt: string;
+  model?: "klein-4b" | "klein-9b" | "dev";
+  aspect_ratio?: "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "3:2" | "2:3" | "4:5" | "5:4" | "21:9";
+  resolution?: "standard" | "hd";
+  width?: number;
+  height?: number;
+  transparent_background?: boolean;
+  steps?: number;
+  seed?: number;
+  reference_image_urls?: string[];
+  store?: boolean;
+  webhook_url?: string;
 }
 
-export interface BalanceResponse {
+export interface GenerateImageResponse {
+  job_id: string;
+  status: "succeeded";
+  idempotent_replay: boolean;
+  url: string | null;
+  expires_at: string | null;
+  content_type: string;
+  output_bytes: number;
+  credits_used: number;
+  balance_remaining: number;
+  latency_ms: number;
+  model: "klein-4b" | "klein-9b" | "dev";
+  width?: number;
+  height?: number;
+  aspect_ratio?: "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "3:2" | "2:3" | "4:5" | "5:4" | "21:9";
+  seed?: number;
+  transparent_background?: boolean;
+}
+
+export interface EstimateCostRequest {
+  tool?: "bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate";
+  quantity?: number;
+  items?: Array<{
+    tool: "bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate";
+    quantity?: number;
+    model?: "klein-4b" | "klein-9b" | "dev";
+    full_page?: boolean;
+    duration_seconds?: number;
+    width?: number;
+    height?: number;
+    aspect_ratio?: "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "3:2" | "2:3" | "4:5" | "5:4" | "21:9";
+    resolution?: "standard" | "hd";
+    transparent_background?: boolean;
+    steps?: number;
+    reference_images?: number;
+  }>;
+  model?: "klein-4b" | "klein-9b" | "dev";
+  full_page?: boolean;
+  duration_seconds?: number;
+  width?: number;
+  height?: number;
+  aspect_ratio?: "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "3:2" | "2:3" | "4:5" | "5:4" | "21:9";
+  resolution?: "standard" | "hd";
+  transparent_background?: boolean;
+  steps?: number;
+  reference_images?: number;
+}
+
+export interface EstimateCostResponse {
+  tool?: "bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate";
+  variant?: string;
+  quantity?: number;
+  unit_credits?: number;
+  credits: number;
+  usd: number;
+  items?: Array<{
+    tool: "bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate";
+    variant: string;
+    quantity: number;
+    unit_credits: number;
+    credits: number;
+    usd: number;
+  }>;
+  recommended_pack: {
+    pack_id: "2k" | "11k" | "25k" | "150k";
+    name: string;
+    credits_per_pack: number;
+    packs_needed: number;
+    total_pack_credits: number;
+    total_pack_usd: number;
+    effective_usd_per_credit: number;
+  };
+  covered_by_current_balance?: boolean;
+  balance_credits?: number;
+}
+
+export interface GetBalanceResponse {
   account_id: string;
-  tier: 'free' | 'paid';
+  tier: "free" | "paid";
   balance_credits: number;
   monthly_credits: number;
   total_available_credits: number;
@@ -313,76 +423,168 @@ export interface BalanceResponse {
   usd_value: number;
   max_credits_per_call: number | null;
   daily_credit_limit: number | null;
-  allowed_tools?: SporkToolName[] | null;
+  allowed_tools?: Array<"bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate"> | null;
   scopes: string[];
-  limits?: Record<string, unknown>;
+  limits?: {
+    max_concurrent_jobs: number;
+    max_concurrent_browser_jobs: number;
+    rpm: number;
+  };
 }
 
-export interface CreditQuoteResponse {
-  tool?: SporkToolName;
-  variant?: string;
-  quantity?: number;
-  unit_credits?: number;
-  credits: number;
-  usd: number;
-  items?: Array<Record<string, unknown>>;
-  recommended_pack: Record<string, unknown>;
-  covered_by_current_balance?: boolean;
-  balance_credits?: number;
+export interface ListJobsResponse {
+  jobs: Array<{
+    job_id: string;
+    tool: "bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate";
+    variant: string | null;
+    status: "running" | "succeeded" | "failed" | "expired";
+    credits_used: number;
+    content_type: string | null;
+    output_bytes: number | null;
+    latency_ms: number | null;
+    error_code: string | null;
+    created_at: string;
+    completed_at: string | null;
+  }>;
+  next_cursor?: string | null;
 }
 
-export interface JobDetailResponse {
+export interface GetJobResponse {
   job_id: string;
-  tool: SporkToolName;
+  tool: "bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate";
   variant: string | null;
-  status: 'running' | 'succeeded' | 'failed' | 'expired';
+  status: "running" | "succeeded" | "failed" | "expired";
   idempotent_replay?: boolean;
-  url: string | null;
-  expires_at: string | null;
-  content_type: string | null;
-  output_bytes: number | null;
+  url?: string | null;
+  expires_at?: string | null;
+  content_type?: string | null;
+  output_bytes?: number | null;
   credits_used: number;
   balance_remaining?: number;
-  latency_ms: number | null;
-  error_code: string | null;
-  error_message: string | null;
-  metadata?: Record<string, unknown>;
+  latency_ms?: number | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  metadata?: {
+    source?: string;
+    format?: string;
+    viewport?: string;
+    full_page?: boolean;
+    url?: string;
+    chars?: number;
+    input_bytes?: number;
+    output_bytes?: number;
+    bg_color?: string;
+    bg_image?: boolean;
+    crop?: boolean;
+    model?: string;
+    width?: number;
+    height?: number;
+    steps?: number;
+    reference_images?: number;
+    duration_seconds?: number;
+    language?: string | null;
+    task?: string;
+    timestamps?: string;
+    segment_count?: number;
+    word_count?: number;
+  };
   created_at?: string;
   completed_at?: string | null;
 }
 
-export interface ListJobsOptions {
-  limit?: number;
-  tool?: SporkToolName;
-  status?: 'running' | 'succeeded' | 'failed' | 'expired';
-  cursor?: string;
-}
-
-export interface ListJobsResponse {
-  jobs: JobDetailResponse[];
-  next_cursor: string | null;
-}
-
-export interface DeleteJobResponse {
-  deleted: boolean;
+export interface PurgeJobResponse {
+  purged: true;
   job_id: string;
+  r2_deleted: boolean;
 }
 
 export interface UsageResponse {
-  days: number;
-  totals: Record<string, unknown>;
-  by_tool?: Array<Record<string, unknown>>;
-  daily?: Array<Record<string, unknown>>;
-  [key: string]: unknown;
+  window_days: number;
+  total_jobs: number;
+  succeeded_jobs: number;
+  failed_jobs: number;
+  total_credits_spent: number;
+  by_tool: Array<{
+    tool: "bg_remove" | "image_transform" | "html_to_pdf" | "screenshot" | "url_to_markdown" | "url_to_json" | "transcribe" | "image_generate";
+    jobs: number;
+    credits_spent: number;
+  }>;
+  by_day?: Array<{
+    date: string;
+    jobs: number;
+    succeeded_jobs: number;
+    credits_spent: number;
+  }>;
+  recent_ledger: Array<{
+    id: string;
+    entry_type: string;
+    delta_credits: number;
+    job_id: string | null;
+    note: string | null;
+    created_at: string;
+  }>;
 }
 
 export interface BillingPacksResponse {
-  packs: Array<Record<string, unknown>>;
-  plans?: Array<Record<string, unknown>>;
-  [key: string]: unknown;
+  credit_usd_value: number;
+  sandbox_free_credits: number;
+  free_trial_credits: number;
+  credit_expiry_days: number;
+  free_trial_expiry_days: number;
+  tool_prices: {
+    bg_remove: number;
+    image_transform: number;
+    html_to_pdf: number;
+    screenshot_viewport: number;
+    screenshot_full_page: number;
+    url_to_markdown: number;
+    url_to_json: number;
+    transcribe_per_minute: number;
+    flux_klein_4b: number;
+    flux_klein_4b_ref: number;
+    flux_klein_9b: number;
+    flux_klein_9b_extra_mp: number;
+    flux_klein_9b_ref: number;
+    flux_dev: number;
+    flux_dev_ref: number;
+  };
+  packs: Array<{
+    id: "2k" | "11k" | "25k" | "150k";
+    name: string;
+    price_cents: number;
+    price_usd: number;
+    credits: number;
+    effective_usd_per_credit: number;
+    discount_pct: number;
+    popular: boolean;
+    max_concurrent_jobs?: number;
+    max_concurrent_browser_jobs?: number;
+    rpm?: number;
+  }>;
+  subscriptions: Array<{
+    id: "starter" | "builder" | "growth" | "scale";
+    name: string;
+    price_cents: number;
+    price_usd: number;
+    credits_per_month: number;
+    effective_usd_per_credit: number;
+    popular: boolean;
+    max_concurrent_jobs?: number;
+    max_concurrent_browser_jobs?: number;
+    rpm?: number;
+  }>;
 }
 
-export interface WebhookTestResponse {
+export interface WebhookSecretResponse {
+  webhook_signing_secret: string;
+}
+
+export interface RotateWebhookSecretResponse {
+  webhook_signing_secret: string;
+  rotated: true;
+}
+
+export interface TestWebhookResponse {
   delivery_id: string;
   delivered: boolean;
   attempts: number;
@@ -391,39 +593,17 @@ export interface WebhookTestResponse {
   error_message: string | null;
 }
 
-export interface WebhookDeliveryRecord {
-  delivery_id: string;
-  job_id: string | null;
-  event_type: string;
-  target_url: string;
-  attempts: number;
-  http_status: number | null;
-  ok: boolean;
-  error_message: string | null;
-  latency_ms: number | null;
-  created_at: string;
-}
-
-export interface SporkClientOptions {
-  apiKey: string;
-  baseUrl?: string;
-  /** Drop-in custom fetch implementation (proxies, tracing, Workers service bindings, test mocks). */
-  fetchImpl?: typeof fetch;
-  /** Default request timeout in milliseconds when CallOptions.signal is omitted. Default 60000. */
-  timeoutMs?: number;
-  /** Max retries on 429/502/503 or transient network errors for safe requests. Default 2 (max 5). */
-  maxRetries?: number;
-  /** Automatically attach a fresh UUID Idempotency-Key on tool POST calls so 429/502/503 retries are always safe. Default false. */
-  autoIdempotencyKey?: boolean;
-}
-
-export interface CallOptions {
-  idempotencyKey?: string;
-  signal?: AbortSignal;
-}
-
-export interface BatchOptions {
-  /** Max concurrent in-flight operations. Default 8 (matches Starter/Builder browser cap). */
-  concurrency?: number;
-  signal?: AbortSignal;
+export interface ListWebhookDeliveriesResponse {
+  deliveries: Array<{
+    delivery_id: string;
+    job_id: string | null;
+    event_type: string;
+    target_url: string;
+    attempts: number;
+    http_status: number | null;
+    ok: boolean;
+    error_message: string | null;
+    latency_ms: number | null;
+    created_at: string;
+  }>;
 }
