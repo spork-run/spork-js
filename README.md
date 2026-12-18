@@ -1,6 +1,7 @@
 # @spork-run/sdk
 
 [![CI](https://github.com/spork-run/spork-js/actions/workflows/ci.yml/badge.svg)](https://github.com/spork-run/spork-js/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/%40spork-run%2Fsdk?color=2557d6)](https://www.npmjs.com/package/@spork-run/sdk)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-2557d6.svg)](https://spork.run/sdk/typescript)
 [![Runtime](https://img.shields.io/badge/runtime-Node%2020%2B%20%C2%B7%20Workers%20%C2%B7%20Edge-141413.svg)](https://spork.run/sdk/typescript)
 [![License: MIT](https://img.shields.io/badge/license-MIT-16a34a.svg)](./LICENSE)
@@ -26,6 +27,8 @@ No Puppeteer, Playwright, Chromium, `sharp`, or FFmpeg binary required. Works in
 ```bash
 npm install @spork-run/sdk
 ```
+
+Published on [npm](https://www.npmjs.com/package/@spork-run/sdk) · Full docs at [spork.run/sdk/typescript](https://spork.run/sdk/typescript)
 
 ## Quickstart
 
