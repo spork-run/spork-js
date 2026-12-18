@@ -1,0 +1,60 @@
+{
+  "name": "@spork-run/sdk",
+  "version": "0.1.0",
+  "description": "Official zero-dependency TypeScript & JavaScript SDK for Spork API (screenshots, Markdown, JSON extraction, HTML to PDF, background removal, image transforms, audio transcription, and FLUX.2 image generation).",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://spork.run/sdk/typescript",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/spork-run/spork-js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/spork-run/spork-js/issues"
+  },
+  "keywords": [
+    "spork",
+    "spork-run",
+    "screenshot-api",
+    "html-to-pdf",
+    "url-to-markdown",
+    "background-removal",
+    "image-transform",
+    "whisper",
+    "flux",
+    "ai-agents",
+    "mcp"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --clean --sourcemap",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.0"
+  }
+}
