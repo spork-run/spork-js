@@ -2,7 +2,7 @@
 
 Official zero-dependency TypeScript & JavaScript SDK for [Spork API](https://spork.run) — 8 pay-as-you-go web, document, image, audio, and FLUX.2 generation tools on one prepaid credit balance.
 
-- **Zero runtime dependencies** — uses standard Web `fetch` and `crypto.subtle` (Node 18+, Bun, Deno, Cloudflare Workers, Vercel Edge, browsers).
+- **Zero runtime dependencies** — uses standard Web `fetch` and `crypto.subtle` (Node 20+, Bun, Deno, Cloudflare Workers, Vercel Edge, browsers).
 - **Drop-in HTTP client** — pass a custom `fetchImpl` for proxies, OpenTelemetry tracing, Cloudflare Service Bindings, or test mocks.
 - **Safe retries** — retries `429` (respecting `Retry-After`) and `502`/`503` only on `GET` or requests carrying an `Idempotency-Key`.
 - **Concurrency helper** — `spork.batch(items, fn, { concurrency: 8 })` keeps bulk workloads aligned with Spork's concurrency tiers.
