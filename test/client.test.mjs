@@ -88,34 +88,56 @@ test('4. bails out immediately when 429 Retry-After exceeds 30s', async () => {
   assert.equal(calls, 1);
 });
 
-test('5. never retries non-idempotent POST and exposes queue error helpers', async () => {
+test('5. never retries non-idempotent POST on 503 and exposes queue error helpers', async () => {
   let calls = 0;
   const client = new SporkClient({
     apiKey: 'spork_live_abc123',
     maxRetries: 2,
     fetchImpl: async () => {
       calls++;
+      if (calls === 1) {
+        return jsonResponse({ error: 'service_unavailable', message: 'Upstream busy' }, 503);
+      }
       return jsonResponse({ error: 'insufficient_credits', message: 'Top up' }, 402);
     },
   });
 
+  // 503 is retryable, but POST without Idempotency-Key MUST NOT retry even with maxRetries=2
   await assert.rejects(
     () => client.htmlToPdf({ html: '<h1>Hi</h1>' }),
-    (err) => err instanceof SporkApiError && err.isInsufficientCredits && !err.isRetryable && !err.isRateLimited
+    (err) => err instanceof SporkApiError && err.status === 503 && err.isRetryable && !err.isRateLimited && !err.isInsufficientCredits
   );
   assert.equal(calls, 1);
+
+  // 402 exposes isInsufficientCredits and is never retryable
+  await assert.rejects(
+    () => client.htmlToPdf({ html: '<h1>Hi</h1>' }),
+    (err) => err instanceof SporkApiError && err.status === 402 && err.isInsufficientCredits && !err.isRetryable && !err.isRateLimited
+  );
+  assert.equal(calls, 2);
 });
 
-test('6. handles non-JSON HTML 502 error page cleanly', async () => {
-  const client = new SporkClient({
+test('6. handles HTML 502 error page and non-JSON 200 cleanly', async () => {
+  const client502 = new SporkClient({
     apiKey: 'spork_live_abc123',
     maxRetries: 0,
     fetchImpl: async () => new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } }),
   });
 
   await assert.rejects(
-    () => client.getBalance(),
+    () => client502.getBalance(),
     (err) => err instanceof SporkApiError && err.status === 502 && err.code === 'http_502' && err.isRetryable
+  );
+
+  const clientHtml200 = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    maxRetries: 0,
+    fetchImpl: async () => new Response('<html>not json</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+  });
+
+  await assert.rejects(
+    () => clientHtml200.getBalance(),
+    (err) => err instanceof SporkApiError && err.status === 200 && err.code === 'invalid_response'
   );
 });
 
@@ -236,12 +258,14 @@ test('12. verifyWebhookSignature handles rotated keys, UTF-8, DoS cap, and fuzz 
   const sig = crypto.createHmac('sha256', secret).update(`${now}.${body}`).digest('hex');
   const oldSig = 'a'.repeat(64);
 
-  // Valid single & rotated multi-v1
+  // Valid single, uppercase hex, & rotated multi-v1
   assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now + 300), true);
+  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now - 300), true);
+  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig.toUpperCase()}`, secret, 300, now), true);
   assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${oldSig},v1=${sig}`, secret, 300, now), true);
-  // Boundary expiry & future timestamp
+  // Exact boundary expiry (+301 / -301)
   assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now + 301), false);
-  assert.equal(await verifyWebhookSignature(body, `t=${now + 301},v1=${sig}`, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now - 301), false);
   // >5 signature DoS cap ignores 6th signature
   const many = Array.from({ length: 5 }, () => `v1=${oldSig}`).join(',');
   assert.equal(await verifyWebhookSignature(body, `t=${now},${many},v1=${sig}`, secret, 300, now), false);
