@@ -1,8 +1,10 @@
 # @spork-run/sdk
 
-Official zero-dependency TypeScript and JavaScript SDK for the [Spork API](https://spork.run): 8 pay-as-you-go web, document, image, audio, and FLUX.2 generation tools on one prepaid credit balance.
+Zero-dependency TypeScript and JavaScript SDK for the [Spork API](https://spork.run): **HTML to PDF**, **website screenshots**, **URL to Markdown**, **structured JSON extraction**, **background removal**, **WebP/AVIF image transforms and upscaling**, **Whisper audio transcription (SRT/VTT)**, and **FLUX.2 image generation** over standard Web `fetch`.
 
-- **Zero runtime dependencies**: Standard Web `fetch` and `crypto.subtle` (Node 20+, Bun, Deno, Cloudflare Workers, Vercel Edge, browsers). Ships dual ESM + CJS builds.
+No Puppeteer, Playwright, Chromium, `sharp`, or FFmpeg binary required. Works in Node 20+, Bun, Deno, Cloudflare Workers, Vercel Edge, Next.js, and modern browsers on one prepaid credit balance.
+
+- **Zero runtime dependencies**: Standard Web `fetch` and `crypto.subtle` with no Node-only runtime imports. Ships dual ESM + CJS builds with TypeScript types and sourcemaps.
 - **Drop-in HTTP client**: Pass a custom `fetchImpl` for proxies, OpenTelemetry tracing, Cloudflare Service Bindings, or mocks.
 - **Safe retries**: Retries `429` (honoring numeric and HTTP-date `Retry-After` up to 30s), `502`/`503`/`504`, and network errors with jitter, only on `GET` or requests carrying an `Idempotency-Key`.
 - **Bounded concurrency**: `spork.batch()` (fail-fast) and `spork.batchSettled()` (partial results preserved) keep bulk jobs aligned with Spork's concurrency tiers.
@@ -126,16 +128,18 @@ const event = await constructWebhookEvent(
 
 ## All 8 Tools & Helpers
 
-- `spork.screenshot` / `spork.screenshotBinary` (`POST /v1/screenshot`)
-- `spork.urlToMarkdown` (`POST /v1/markdown`)
-- `spork.urlToJson` (`POST /v1/extract`)
-- `spork.htmlToPdf` / `spork.htmlToPdfBinary` (`POST /v1/pdf`)
-- `spork.removeBackground` / `spork.removeBackgroundBinary` / `spork.removeBackgroundFile` / `spork.removeBackgroundFileBinary` (`POST /v1/bg-remove`)
-- `spork.imageTransform` / `spork.imageTransformBinary` / `spork.imageTransformFile` / `spork.imageTransformFileBinary` (`POST /v1/image`)
-- `spork.transcribe` / `spork.transcribeRaw` / `spork.transcribeFile` / `spork.transcribeFileRaw` (`POST /v1/transcribe`)
-- `spork.generateImage` / `spork.generateImageBinary` (`POST /v1/image-generate`)
-- `spork.getBalance`, `spork.estimateCost`, `spork.listJobs`, `spork.getJob`, `spork.deleteJob`, `spork.downloadJob`, `spork.getUsage`, `spork.getBillingPacks`
-- `spork.getWebhookSecret`, `spork.rotateWebhookSecret`, `spork.testWebhook`, `spork.listWebhookDeliveries`
+| Capability | Methods | Endpoint | Cost |
+| :--- | :--- | :--- | :--- |
+| Website screenshots | `screenshot`, `screenshotBinary` | `POST /v1/screenshot` | 1 credit ($0.005) |
+| URL & document to Markdown (RAG) | `urlToMarkdown` | `POST /v1/markdown` | 1 credit ($0.005) |
+| Structured JSON extraction | `urlToJson` | `POST /v1/extract` | 5 credits ($0.025) |
+| HTML / URL to PDF invoices | `htmlToPdf`, `htmlToPdfBinary` | `POST /v1/pdf` | 1 credit ($0.005) |
+| Background removal (BiRefNet) | `removeBackground`, `removeBackgroundBinary`, `removeBackgroundFile`, `removeBackgroundFileBinary` | `POST /v1/bg-remove` | 1 credit ($0.005) |
+| Image transform, WebP/AVIF & 2x upscale | `imageTransform`, `imageTransformBinary`, `imageTransformFile`, `imageTransformFileBinary` | `POST /v1/image` | 1 credit ($0.005) |
+| Audio transcription (Whisper, SRT/VTT) | `transcribe`, `transcribeRaw`, `transcribeFile`, `transcribeFileRaw` | `POST /v1/transcribe` | 1 credit/min ($0.30/hr) |
+| FLUX.2 image generation & editing | `generateImage`, `generateImageBinary` | `POST /v1/image-generate` | from 2 credits ($0.01) |
+
+Account, jobs & webhooks (0 credits): `getBalance`, `estimateCost`, `listJobs`, `getJob`, `deleteJob`, `downloadJob`, `getUsage`, `getBillingPacks`, `getWebhookSecret`, `rotateWebhookSecret`, `testWebhook`, `listWebhookDeliveries`.
 
 ## Security & Supply Chain
 
@@ -145,6 +149,7 @@ const event = await constructWebhookEvent(
 
 ## Links
 
+- TypeScript SDK Guide: https://spork.run/sdk/typescript
 - Docs & Quickstart: https://spork.run/docs/quickstart
 - Pricing: https://spork.run/pricing
 - OpenAPI 3.1 Spec: https://api.spork.run/openapi.json
