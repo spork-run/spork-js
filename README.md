@@ -1,5 +1,16 @@
 # @spork-run/sdk
 
+[![CI](https://github.com/spork-run/spork-js/actions/workflows/ci.yml/badge.svg)](https://github.com/spork-run/spork-js/actions/workflows/ci.yml)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-2557d6.svg)](https://spork.run/sdk/typescript)
+[![Runtime](https://img.shields.io/badge/runtime-Node%2020%2B%20%C2%B7%20Workers%20%C2%B7%20Edge-141413.svg)](https://spork.run/sdk/typescript)
+[![License: MIT](https://img.shields.io/badge/license-MIT-16a34a.svg)](./LICENSE)
+
+<p>
+  <a href="https://spork.run/sdk/typescript">
+    <img src="https://spork.run/og/sdk-typescript.png" alt="Spork TypeScript and JavaScript SDK (@spork-run/sdk)" width="720" />
+  </a>
+</p>
+
 Zero-dependency TypeScript and JavaScript SDK for the [Spork API](https://spork.run): **HTML to PDF**, **website screenshots**, **URL to Markdown**, **structured JSON extraction**, **background removal**, **WebP/AVIF image transforms and upscaling**, **Whisper audio transcription (SRT/VTT)**, and **FLUX.2 image generation** over standard Web `fetch`.
 
 No Puppeteer, Playwright, Chromium, `sharp`, or FFmpeg binary required. Works in Node 20+, Bun, Deno, Cloudflare Workers, Vercel Edge, Next.js, and modern browsers on one prepaid credit balance.
