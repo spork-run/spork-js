@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { AspectRatio, FluxModel, SporkClient, Tool, ViewportPreset } from '../dist/index.js';
+import { AspectRatio, FluxModel, SporkApiError, SporkClient, Tool, ViewportPreset } from '../dist/index.js';
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGP4/8gLK2IYWhIAZDKKwbLgKiQAAAAASUVORK5CYII=',
+  'base64',
+);
 
 const apiKey = process.env.SPORK_API_KEY;
 if (!apiKey) {
@@ -22,9 +27,30 @@ const quote = await spork.estimateCost({
 assert.equal(quote.credits, 3);
 console.log('2. estimateCost:', { credits: quote.credits, usd: quote.usd });
 
-const md = await spork.urlToMarkdown({ url: 'https://example.com', only_main_content: true });
-assert.ok(md.markdown.toLowerCase().includes('example domain'));
-console.log('3. urlToMarkdown:', { job_id: md.job_id, chars: md.markdown.length, credits: md.credits_used });
+const batchTools = [Tool.SCREENSHOT, Tool.HTML_TO_PDF, Tool.URL_TO_MARKDOWN];
+const settled = await spork.batchSettled(batchTools, (tool) => spork.estimateCost({ tool }), { concurrency: 3 });
+assert.equal(settled.length, 3);
+assert.ok(settled.every((r) => r.status === 'fulfilled' && r.value.credits === 1));
+console.log('3. batchSettled (3 concurrent estimates): ok');
+
+let saw404 = false;
+try {
+  await spork.getJob('job_ci_nonexistent_000');
+} catch (err) {
+  assert.ok(err instanceof SporkApiError, 'expected SporkApiError');
+  assert.equal(err.status, 404);
+  assert.equal(err.isRetryable, false);
+  saw404 = true;
+}
+assert.ok(saw404, 'expected 404 error');
+console.log('4. getJob 404 error decoding: ok');
+
+const idemKey = SporkClient.newIdempotencyKey();
+const md1 = await spork.urlToMarkdown({ url: 'https://example.com', only_main_content: true }, { idempotencyKey: idemKey });
+assert.ok(md1.markdown.toLowerCase().includes('example domain'));
+const md2 = await spork.urlToMarkdown({ url: 'https://example.com', only_main_content: true }, { idempotencyKey: idemKey });
+assert.equal(md2.job_id, md1.job_id, 'idempotency replay returned same job_id');
+console.log('5. urlToMarkdown + live Idempotency-Key replay:', { job_id: md1.job_id, chars: md1.markdown.length });
 
 const pdf = await spork.htmlToPdfBinary({
   html: '<h1>Spork Smoke Test</h1><p>Zero-storage PDF check.</p>',
@@ -32,14 +58,22 @@ const pdf = await spork.htmlToPdfBinary({
   store: false,
 });
 assert.equal(new TextDecoder().decode(pdf.bytes.slice(0, 5)), '%PDF-');
-console.log('4. htmlToPdfBinary (store:false):', { bytes: pdf.bytes.length, job_id: pdf.jobId, credits: pdf.creditsCharged });
+console.log('6. htmlToPdfBinary (store:false):', { bytes: pdf.bytes.length, job_id: pdf.jobId });
+
+const webp = await spork.imageTransformFileBinary(
+  { data: TINY_PNG, filename: 'tiny.png', contentType: 'image/png' },
+  { width: 16, height: 16, format: 'webp', store: false },
+);
+assert.equal(new TextDecoder().decode(webp.bytes.slice(0, 4)), 'RIFF');
+assert.equal(new TextDecoder().decode(webp.bytes.slice(8, 12)), 'WEBP');
+console.log('7. imageTransformFileBinary (live multipart -> WebP):', { bytes: webp.bytes.length, job_id: webp.jobId });
 
 const shot = await spork.screenshot({ url: 'https://example.com', viewport_preset: ViewportPreset.DESKTOP });
 assert.ok(shot.url);
-console.log('5. screenshot:', { job_id: shot.job_id, bytes: shot.output_bytes, credits: shot.credits_used });
+console.log('8. screenshot:', { job_id: shot.job_id, bytes: shot.output_bytes });
 
 const purged = await spork.deleteJob(shot.job_id);
 assert.equal(purged.purged, true);
-console.log('6. deleteJob:', purged);
+console.log('9. deleteJob:', purged);
 
 console.log('ALL LIVE SMOKE CHECKS PASSED');
