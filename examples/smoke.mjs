@@ -76,4 +76,39 @@ const purged = await spork.deleteJob(shot.job_id);
 assert.equal(purged.purged, true);
 console.log('9. deleteJob:', purged);
 
+const cutout = await spork.removeBackgroundBinary({
+  image_url: 'https://spork.run/samples/lamp.jpg',
+  store: false,
+});
+assert.equal(cutout.bytes[0], 0x89);
+assert.equal(cutout.bytes[1], 0x50);
+console.log('10. removeBackgroundBinary:', { bytes: cutout.bytes.length, job_id: cutout.jobId });
+
+const srt = await spork.transcribeRaw({
+  audio_url: 'https://spork.run/samples/jfk-moon.mp3',
+  response_format: 'srt',
+});
+assert.ok(srt.text.includes('-->'), 'expected SRT timestamps');
+console.log('11. transcribeRaw (SRT):', { chars: srt.text.length, job_id: srt.jobId });
+
+const extracted = await spork.urlToJson({
+  url: 'https://example.com',
+  schema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] },
+});
+assert.ok(extracted.data && typeof extracted.data === 'object', 'expected structured JSON data');
+console.log('12. urlToJson:', { job_id: extracted.job_id, data: extracted.data });
+
+if (balance.tier !== 'free') {
+  const gen = await spork.generateImageBinary({
+    prompt: 'minimalist yellow spork icon on white background',
+    model: FluxModel.KLEIN_4B,
+    aspect_ratio: AspectRatio.R_1_1,
+    store: false,
+  });
+  assert.ok(gen.bytes.length > 500);
+  console.log('13. generateImageBinary (FLUX.2):', { bytes: gen.bytes.length, job_id: gen.jobId });
+} else {
+  console.log('13. generateImageBinary (FLUX.2): skipped on tier=free');
+}
+
 console.log('ALL LIVE SMOKE CHECKS PASSED');
