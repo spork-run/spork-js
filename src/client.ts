@@ -47,7 +47,8 @@ const IDEMPOTENT_TOOL_PATHS = new Set<string>([
 ]);
 
 export interface SporkClientOptions {
-  apiKey: string;
+  /** Spork API key. Falls back to process.env.SPORK_API_KEY when omitted in Node/Bun/Deno. */
+  apiKey?: string;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -67,12 +68,30 @@ export interface ListJobsOptions {
   cursor?: string;
 }
 
+export interface FileUpload {
+  data: Uint8Array | ArrayBuffer | Blob;
+  filename: string;
+  contentType?: string;
+}
+
 export interface BinaryResult {
   bytes: Uint8Array;
   contentType: string;
   jobId: string | null;
   creditsCharged: number;
   resultUrl: string | null;
+}
+
+export interface RawTextResult {
+  text: string;
+  contentType: string;
+  jobId: string | null;
+  creditsCharged: number;
+}
+
+function readEnvApiKey(): string | undefined {
+  const g = globalThis as { process?: { env?: Record<string, string | undefined> } };
+  return g.process?.env?.SPORK_API_KEY;
 }
 
 async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -97,6 +116,32 @@ function parseRetryAfter(value: string | null): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+function buildMultipartForm(
+  fieldName: string,
+  file: FileUpload,
+  fields?: Record<string, unknown>
+): FormData {
+  const form = new FormData();
+  let blob: Blob;
+  if (file.data instanceof Blob) {
+    blob = file.data;
+  } else if (file.data instanceof ArrayBuffer) {
+    blob = new Blob([file.data], { type: file.contentType ?? 'application/octet-stream' });
+  } else {
+    const copy = new Uint8Array(file.data.byteLength);
+    copy.set(file.data);
+    blob = new Blob([copy], { type: file.contentType ?? 'application/octet-stream' });
+  }
+  form.append(fieldName, blob, file.filename);
+  if (fields) {
+    for (const [k, v] of Object.entries(fields)) {
+      if (v === undefined || v === null) continue;
+      form.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+    }
+  }
+  return form;
+}
+
 export class SporkClient {
   private readonly apiKey: string;
   private readonly baseUrl: string;
@@ -105,11 +150,12 @@ export class SporkClient {
   private readonly maxRetries: number;
   private readonly autoIdempotencyKey: boolean;
 
-  constructor(options: SporkClientOptions) {
-    if (!options.apiKey?.trim()) {
-      throw new Error('SporkClient requires a non-empty apiKey.');
+  constructor(options: SporkClientOptions = {}) {
+    const rawKey = (options.apiKey ?? readEnvApiKey() ?? '').trim();
+    if (!rawKey) {
+      throw new Error('SporkClient requires an apiKey (or SPORK_API_KEY env var).');
     }
-    this.apiKey = options.apiKey.trim();
+    this.apiKey = rawKey;
     const url = new URL((options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, ''));
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
       throw new Error('SporkClient baseUrl must use https:// or http://.');
@@ -143,7 +189,7 @@ export class SporkClient {
 
   private async fetchWithRetry(
     url: string,
-    init: RequestInit,
+    makeInit: () => RequestInit,
     canRetry: boolean,
     callerSignal?: AbortSignal
   ): Promise<Response> {
@@ -152,7 +198,7 @@ export class SporkClient {
     for (let i = 0; i < attempts; i++) {
       const attemptSignal = callerSignal ?? AbortSignal.timeout(this.timeoutMs);
       try {
-        const res = await this.fetchFn(url, { ...init, redirect: 'error', signal: attemptSignal });
+        const res = await this.fetchFn(url, { ...makeInit(), redirect: 'error', signal: attemptSignal });
         lastRes = res;
         if (!canRetry || i === attempts - 1 || (res.status !== 429 && res.status !== 502 && res.status !== 503)) {
           return res;
@@ -176,6 +222,18 @@ export class SporkClient {
     return lastRes!;
   }
 
+  private async decodeError(res: Response): Promise<SporkApiError> {
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return new SporkApiError(
+      res.status,
+      typeof data.error === 'string' ? data.error : `http_${res.status}`,
+      typeof data.message === 'string' ? data.message : `Spork API error (HTTP ${res.status})`,
+      res.headers.get('x-request-id'),
+      data,
+      parseRetryAfter(res.headers.get('retry-after'))
+    );
+  }
+
   private async requestJson<T>(
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
@@ -189,42 +247,55 @@ export class SporkClient {
       Accept: 'application/json',
       'X-Spork-SDK': SDK_HEADER,
     };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const encoded = body !== undefined ? JSON.stringify(body) : undefined;
+    if (encoded !== undefined) headers['Content-Type'] = 'application/json';
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
     const canRetry = method === 'GET' || (Boolean(idempotencyKey) && IDEMPOTENT_TOOL_PATHS.has(cleanPath));
     const res = await this.fetchWithRetry(
       `${this.baseUrl}${path}`,
-      { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) },
+      () => ({ method, headers, ...(encoded !== undefined ? { body: encoded } : {}) }),
       canRetry,
       opts?.signal
     );
+    if (!res.ok) throw await this.decodeError(res);
+
     const reqId = res.headers.get('x-request-id');
     const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
-
-    let data: Record<string, unknown>;
     try {
       const parsed = (await res.json()) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('non-object');
-      data = parsed as Record<string, unknown>;
+      return parsed as T;
     } catch {
-      if (res.ok) {
-        throw new SporkApiError(res.status, 'invalid_response', 'Non-JSON response on 2xx status.', reqId, {}, retryAfter);
-      }
-      data = {};
+      throw new SporkApiError(res.status, 'invalid_response', 'Non-JSON response on 2xx status.', reqId, {}, retryAfter);
     }
+  }
 
-    if (!res.ok) {
-      throw new SporkApiError(
-        res.status,
-        typeof data.error === 'string' ? data.error : `http_${res.status}`,
-        typeof data.message === 'string' ? data.message : `Spork API error (HTTP ${res.status})`,
-        reqId,
-        data,
-        retryAfter
-      );
-    }
-    return data as T;
+  private async requestMultipartJson<T>(
+    path: string,
+    fileField: string,
+    file: FileUpload,
+    fields?: Record<string, unknown>,
+    opts?: CallOptions
+  ): Promise<T> {
+    const cleanPath = path.split('?')[0] ?? path;
+    const idempotencyKey = this.resolveIdempotencyKey('POST', cleanPath, opts);
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.apiKey}`,
+      Accept: 'application/json',
+      'X-Spork-SDK': SDK_HEADER,
+    };
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+
+    const canRetry = Boolean(idempotencyKey) && IDEMPOTENT_TOOL_PATHS.has(cleanPath);
+    const res = await this.fetchWithRetry(
+      `${this.baseUrl}${path}`,
+      () => ({ method: 'POST', headers, body: buildMultipartForm(fileField, file, fields) }),
+      canRetry,
+      opts?.signal
+    );
+    if (!res.ok) throw await this.decodeError(res);
+    return (await res.json()) as T;
   }
 
   private async requestBinary(
@@ -240,28 +311,18 @@ export class SporkClient {
       Accept: 'application/octet-stream, image/*, application/pdf',
       'X-Spork-SDK': SDK_HEADER,
     };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const encoded = body !== undefined ? JSON.stringify(body) : undefined;
+    if (encoded !== undefined) headers['Content-Type'] = 'application/json';
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
     const canRetry = method === 'GET' || (Boolean(idempotencyKey) && IDEMPOTENT_TOOL_PATHS.has(cleanPath));
     const res = await this.fetchWithRetry(
       `${this.baseUrl}${path}`,
-      { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) },
+      () => ({ method, headers, ...(encoded !== undefined ? { body: encoded } : {}) }),
       canRetry,
       opts?.signal
     );
-
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      throw new SporkApiError(
-        res.status,
-        typeof data.error === 'string' ? data.error : `http_${res.status}`,
-        typeof data.message === 'string' ? data.message : `Spork API error (HTTP ${res.status})`,
-        res.headers.get('x-request-id'),
-        data,
-        parseRetryAfter(res.headers.get('retry-after'))
-      );
-    }
+    if (!res.ok) throw await this.decodeError(res);
     const resultUrl = res.headers.get('x-result-url');
     return {
       bytes: new Uint8Array(await res.arrayBuffer()),
@@ -269,6 +330,73 @@ export class SporkClient {
       jobId: res.headers.get('x-job-id'),
       creditsCharged: Number(res.headers.get('x-credits-charged') ?? 0),
       resultUrl: resultUrl ? resultUrl : null,
+    };
+  }
+
+  private async requestMultipartBinary(
+    path: string,
+    fileField: string,
+    file: FileUpload,
+    fields?: Record<string, unknown>,
+    opts?: CallOptions
+  ): Promise<BinaryResult> {
+    const cleanPath = path.split('?')[0] ?? path;
+    const idempotencyKey = this.resolveIdempotencyKey('POST', cleanPath, opts);
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.apiKey}`,
+      Accept: 'application/octet-stream, image/*, application/pdf',
+      'X-Spork-SDK': SDK_HEADER,
+    };
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+
+    const canRetry = Boolean(idempotencyKey) && IDEMPOTENT_TOOL_PATHS.has(cleanPath);
+    const res = await this.fetchWithRetry(
+      `${this.baseUrl}${path}`,
+      () => ({ method: 'POST', headers, body: buildMultipartForm(fileField, file, fields) }),
+      canRetry,
+      opts?.signal
+    );
+    if (!res.ok) throw await this.decodeError(res);
+    const resultUrl = res.headers.get('x-result-url');
+    return {
+      bytes: new Uint8Array(await res.arrayBuffer()),
+      contentType: res.headers.get('content-type') ?? 'application/octet-stream',
+      jobId: res.headers.get('x-job-id'),
+      creditsCharged: Number(res.headers.get('x-credits-charged') ?? 0),
+      resultUrl: resultUrl ? resultUrl : null,
+    };
+  }
+
+  private async requestRawText(
+    path: string,
+    makeBody: () => { body: BodyInit; contentType?: string },
+    opts?: CallOptions
+  ): Promise<RawTextResult> {
+    const cleanPath = path.split('?')[0] ?? path;
+    const idempotencyKey = this.resolveIdempotencyKey('POST', cleanPath, opts);
+    const canRetry = Boolean(idempotencyKey) && IDEMPOTENT_TOOL_PATHS.has(cleanPath);
+    const res = await this.fetchWithRetry(
+      `${this.baseUrl}${path}`,
+      () => {
+        const built = makeBody();
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${this.apiKey}`,
+          Accept: 'text/plain, text/vtt, application/x-subrip',
+          'X-Spork-SDK': SDK_HEADER,
+        };
+        if (built.contentType) headers['Content-Type'] = built.contentType;
+        if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+        return { method: 'POST', headers, body: built.body };
+      },
+      canRetry,
+      opts?.signal
+    );
+    if (!res.ok) throw await this.decodeError(res);
+    return {
+      text: await res.text(),
+      contentType: res.headers.get('content-type') ?? 'text/plain; charset=utf-8',
+      jobId: res.headers.get('x-job-id'),
+      creditsCharged: Number(res.headers.get('x-credits-charged') ?? 0),
     };
   }
 
@@ -324,12 +452,44 @@ export class SporkClient {
     return this.requestBinary('POST', Endpoints.BG_REMOVE, { ...input, response: 'binary' }, opts);
   }
 
+  removeBackgroundFile(
+    file: FileUpload,
+    input: Omit<RemoveBackgroundRequest, 'image_url' | 'image_file_b64'> = {},
+    opts?: CallOptions
+  ): Promise<RemoveBackgroundResponse> {
+    return this.requestMultipartJson(Endpoints.BG_REMOVE, 'image_file', file, { ...input, response: 'json' }, opts);
+  }
+
+  removeBackgroundFileBinary(
+    file: FileUpload,
+    input: Omit<RemoveBackgroundRequest, 'image_url' | 'image_file_b64'> = {},
+    opts?: CallOptions
+  ): Promise<BinaryResult> {
+    return this.requestMultipartBinary(Endpoints.BG_REMOVE, 'image_file', file, { ...input, response: 'binary' }, opts);
+  }
+
   imageTransform(input: TransformImageRequest, opts?: CallOptions): Promise<TransformImageResponse> {
     return this.requestJson('POST', Endpoints.IMAGE, { ...input, response: 'json' }, opts);
   }
 
   imageTransformBinary(input: TransformImageRequest, opts?: CallOptions): Promise<BinaryResult> {
     return this.requestBinary('POST', Endpoints.IMAGE, { ...input, response: 'binary' }, opts);
+  }
+
+  imageTransformFile(
+    file: FileUpload,
+    input: Omit<TransformImageRequest, 'image_url' | 'image_file_b64'> = {},
+    opts?: CallOptions
+  ): Promise<TransformImageResponse> {
+    return this.requestMultipartJson(Endpoints.IMAGE, 'image_file', file, { ...input, response: 'json' }, opts);
+  }
+
+  imageTransformFileBinary(
+    file: FileUpload,
+    input: Omit<TransformImageRequest, 'image_url' | 'image_file_b64'> = {},
+    opts?: CallOptions
+  ): Promise<BinaryResult> {
+    return this.requestMultipartBinary(Endpoints.IMAGE, 'image_file', file, { ...input, response: 'binary' }, opts);
   }
 
   htmlToPdf(input: HtmlToPdfRequest, opts?: CallOptions): Promise<HtmlToPdfResponse> {
@@ -356,8 +516,36 @@ export class SporkClient {
     return this.requestJson('POST', Endpoints.EXTRACT, input, opts);
   }
 
-  transcribe(input: TranscribeAudioRequest, opts?: CallOptions): Promise<TranscribeAudioResponse> {
-    return this.requestJson('POST', Endpoints.TRANSCRIBE, input, opts);
+  transcribe(input: Omit<TranscribeAudioRequest, 'response'>, opts?: CallOptions): Promise<TranscribeAudioResponse> {
+    return this.requestJson('POST', Endpoints.TRANSCRIBE, { ...input, response: 'json' }, opts);
+  }
+
+  transcribeRaw(input: Omit<TranscribeAudioRequest, 'response'>, opts?: CallOptions): Promise<RawTextResult> {
+    return this.requestRawText(
+      Endpoints.TRANSCRIBE,
+      () => ({ body: JSON.stringify({ ...input, response: 'raw' }), contentType: 'application/json' }),
+      opts
+    );
+  }
+
+  transcribeFile(
+    file: FileUpload,
+    input: Omit<TranscribeAudioRequest, 'audio_url' | 'audio_b64' | 'response'> = {},
+    opts?: CallOptions
+  ): Promise<TranscribeAudioResponse> {
+    return this.requestMultipartJson(Endpoints.TRANSCRIBE, 'file', file, { ...input, response: 'json' }, opts);
+  }
+
+  transcribeFileRaw(
+    file: FileUpload,
+    input: Omit<TranscribeAudioRequest, 'audio_url' | 'audio_b64' | 'response'> = {},
+    opts?: CallOptions
+  ): Promise<RawTextResult> {
+    return this.requestRawText(
+      Endpoints.TRANSCRIBE,
+      () => ({ body: buildMultipartForm('file', file, { ...input, response: 'raw' }) }),
+      opts
+    );
   }
 
   generateImage(input: GenerateImageRequest, opts?: CallOptions): Promise<GenerateImageResponse> {

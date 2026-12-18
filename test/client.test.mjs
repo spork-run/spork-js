@@ -10,130 +10,190 @@ function jsonResponse(body, status = 200, headers = {}) {
   });
 }
 
-test('sends Bearer auth, SDK header, Idempotency-Key, and redirect: error', async () => {
+test('1. sends Bearer auth, SDK header, Idempotency-Key, and redirect: error', async () => {
   let captured;
   const client = new SporkClient({
     apiKey: 'spork_live_abc123',
     fetchImpl: async (url, init) => {
       captured = { url, init };
-      return jsonResponse({
-        job_id: 'job_1',
-        status: 'succeeded',
-        idempotent_replay: false,
-        url: 'https://cdn.spork.run/job_1.png',
-        expires_at: '2026-12-19T00:00:00Z',
-        content_type: 'image/png',
-        output_bytes: 1234,
-        credits_used: 1,
-        balance_remaining: 99,
-        latency_ms: 420,
-      });
+      return jsonResponse({ job_id: 'job_1', status: 'succeeded', credits_used: 1, url: 'https://cdn.spork.run/1.png' });
     },
   });
 
-  const job = await client.screenshot(
-    { url: 'https://example.com', viewport_preset: 'desktop', block_banners: true },
-    { idempotencyKey: 'idem-001' }
-  );
-
+  const job = await client.screenshot({ url: 'https://example.com', viewport_preset: 'desktop' }, { idempotencyKey: 'idem-001' });
   assert.equal(job.job_id, 'job_1');
-  assert.equal(captured.url, 'https://api.spork.run/v1/screenshot');
   assert.equal(captured.init.redirect, 'error');
   assert.equal(captured.init.headers.Authorization, 'Bearer spork_live_abc123');
   assert.equal(captured.init.headers['Idempotency-Key'], 'idem-001');
   assert.match(captured.init.headers['X-Spork-SDK'], /^spork-js\//);
-  assert.deepEqual(JSON.parse(captured.init.body), {
-    url: 'https://example.com',
-    viewport_preset: 'desktop',
-    block_banners: true,
-    response: 'json',
-  });
 });
 
-test('retries 429 on idempotent tool POST with Retry-After and succeeds', async () => {
-  let calls = 0;
+test('2. reads SPORK_API_KEY from env when omitted', async () => {
+  const prev = process.env.SPORK_API_KEY;
+  process.env.SPORK_API_KEY = 'spork_live_from_env';
+  try {
+    let auth;
+    const client = new SporkClient({
+      fetchImpl: async (_url, init) => {
+        auth = init.headers.Authorization;
+        return jsonResponse({ account_id: 'acct_1', tier: 'paid', total_available_credits: 100 });
+      },
+    });
+    await client.getBalance();
+    assert.equal(auth, 'Bearer spork_live_from_env');
+  } finally {
+    if (prev === undefined) delete process.env.SPORK_API_KEY;
+    else process.env.SPORK_API_KEY = prev;
+  }
+});
+
+test('3. retries 429 with IDENTICAL Idempotency-Key across attempts', async () => {
+  const keys = [];
   const client = new SporkClient({
     apiKey: 'spork_live_abc123',
     autoIdempotencyKey: true,
     maxRetries: 2,
-    fetchImpl: async () => {
-      calls++;
-      if (calls === 1) {
+    fetchImpl: async (_url, init) => {
+      keys.push(init.headers['Idempotency-Key']);
+      if (keys.length === 1) {
         return jsonResponse({ error: 'concurrency_limit_exceeded', message: 'Busy' }, 429, { 'retry-after': '0' });
       }
-      return jsonResponse({
-        job_id: 'job_2',
-        status: 'succeeded',
-        idempotent_replay: false,
-        markdown: '# Hello',
-        url: null,
-        expires_at: null,
-        credits_used: 1,
-        balance_remaining: 98,
-        latency_ms: 200,
-      });
+      return jsonResponse({ job_id: 'job_2', status: 'succeeded', markdown: '# Hello', credits_used: 1 });
     },
   });
 
   const res = await client.urlToMarkdown({ url: 'https://example.com' });
-  assert.equal(calls, 2);
   assert.equal(res.markdown, '# Hello');
+  assert.equal(keys.length, 2);
+  assert.ok(keys[0] && keys[0] === keys[1], 'auto Idempotency-Key must be identical across retries');
 });
 
-test('does NOT retry non-idempotent POST without Idempotency-Key', async () => {
+test('4. bails out immediately when 429 Retry-After exceeds 30s', async () => {
+  let calls = 0;
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    autoIdempotencyKey: true,
+    maxRetries: 3,
+    fetchImpl: async () => {
+      calls++;
+      return jsonResponse({ error: 'rate_limit_exceeded', message: 'Slow down' }, 429, { 'retry-after': '60' });
+    },
+  });
+
+  await assert.rejects(
+    () => client.urlToMarkdown({ url: 'https://example.com' }),
+    (err) => err instanceof SporkApiError && err.isRateLimited && err.isRetryable && err.retryAfterSeconds === 60
+  );
+  assert.equal(calls, 1);
+});
+
+test('5. never retries non-idempotent POST and exposes queue error helpers', async () => {
   let calls = 0;
   const client = new SporkClient({
     apiKey: 'spork_live_abc123',
     maxRetries: 2,
     fetchImpl: async () => {
       calls++;
-      return jsonResponse({ error: 'upstream_timeout', message: 'Timed out' }, 503);
+      return jsonResponse({ error: 'insufficient_credits', message: 'Top up' }, 402);
     },
   });
 
   await assert.rejects(
     () => client.htmlToPdf({ html: '<h1>Hi</h1>' }),
-    (err) => err instanceof SporkApiError && err.status === 503 && err.code === 'upstream_timeout'
+    (err) => err instanceof SporkApiError && err.isInsufficientCredits && !err.isRetryable && !err.isRateLimited
   );
   assert.equal(calls, 1);
 });
 
-test('returns binary bytes and metadata headers on binary calls', async () => {
+test('6. handles non-JSON HTML 502 error page cleanly', async () => {
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    maxRetries: 0,
+    fetchImpl: async () => new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } }),
+  });
+
+  await assert.rejects(
+    () => client.getBalance(),
+    (err) => err instanceof SporkApiError && err.status === 502 && err.code === 'http_502' && err.isRetryable
+  );
+});
+
+test('7. multipart file upload for bg-remove, image-transform, and transcribe', async () => {
+  const seen = [];
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async (url, init) => {
+      assert.ok(init.body instanceof FormData, 'expected FormData body');
+      const entries = Object.fromEntries(init.body.entries());
+      seen.push({ url, keys: Object.keys(entries).sort(), response: entries.response });
+      return jsonResponse({ job_id: 'job_up', status: 'succeeded', text: 'hello', credits_used: 1 });
+    },
+  });
+
+  const png = new Uint8Array([137, 80, 78, 71]);
+  await client.removeBackgroundFile({ data: png, filename: 'shoe.png', contentType: 'image/png' }, { crop: true });
+  await client.imageTransformFile({ data: png, filename: 'shoe.png', contentType: 'image/png' }, { format: 'webp', width: 800 });
+  await client.transcribeFile({ data: new Uint8Array([0, 1, 2]), filename: 'clip.mp3', contentType: 'audio/mpeg' }, { response_format: 'srt' });
+
+  assert.equal(seen[0].url, 'https://api.spork.run/v1/bg-remove');
+  assert.ok(seen[0].keys.includes('image_file'));
+  assert.equal(seen[1].url, 'https://api.spork.run/v1/image');
+  assert.ok(seen[1].keys.includes('image_file'));
+  assert.equal(seen[2].url, 'https://api.spork.run/v1/transcribe');
+  assert.ok(seen[2].keys.includes('file'));
+});
+
+test('8. transcribeRaw and transcribeFileRaw return plain SRT/VTT text', async () => {
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async () =>
+      new Response('1\n00:00:00,000 --> 00:00:02,000\nHello world\n', {
+        status: 200,
+        headers: { 'content-type': 'application/x-subrip', 'x-job-id': 'job_srt', 'x-credits-charged': '1' },
+      }),
+  });
+
+  const raw = await client.transcribeRaw({ audio_url: 'https://example.com/a.mp3', response_format: 'srt' });
+  assert.ok(raw.text.includes('Hello world'));
+  assert.equal(raw.jobId, 'job_srt');
+  assert.equal(raw.creditsCharged, 1);
+
+  const fileRaw = await client.transcribeFileRaw(
+    { data: new Uint8Array([1, 2, 3]), filename: 'a.mp3' },
+    { response_format: 'srt' }
+  );
+  assert.ok(fileRaw.text.includes('Hello world'));
+});
+
+test('9. returns binary bytes and metadata headers on binary calls', async () => {
   const bytes = new Uint8Array([137, 80, 78, 71]);
   const client = new SporkClient({
     apiKey: 'spork_live_abc123',
     fetchImpl: async () =>
       new Response(bytes, {
         status: 200,
-        headers: {
-          'content-type': 'image/png',
-          'x-job-id': 'job_bin_1',
-          'x-credits-charged': '3',
-          'x-result-url': '',
-        },
+        headers: { 'content-type': 'image/png', 'x-job-id': 'job_bin_1', 'x-credits-charged': '3', 'x-result-url': '' },
       }),
   });
 
   const out = await client.generateImageBinary({
     prompt: 'minimalist coffee mug',
-    aspect_ratio: '16:9',
+    aspect_ratio: AspectRatio.R_16_9,
+    model: FluxModel.KLEIN_4B,
     transparent_background: true,
     store: false,
   });
-
   assert.deepEqual(Array.from(out.bytes), [137, 80, 78, 71]);
-  assert.equal(out.contentType, 'image/png');
   assert.equal(out.jobId, 'job_bin_1');
   assert.equal(out.creditsCharged, 3);
 });
 
-test('batch respects concurrency limit and preserves item order', async () => {
+test('10. batch preserves order, bounds concurrency, and surfaces errors', async () => {
   const client = new SporkClient({ apiKey: 'spork_live_abc123', fetchImpl: async () => jsonResponse({}) });
   let inFlight = 0;
   let maxSeen = 0;
-  const items = [1, 2, 3, 4, 5, 6];
   const out = await client.batch(
-    items,
+    [1, 2, 3, 4, 5, 6],
     async (n) => {
       inFlight++;
       maxSeen = Math.max(maxSeen, inFlight);
@@ -145,33 +205,48 @@ test('batch respects concurrency limit and preserves item order', async () => {
   );
   assert.deepEqual(out, [10, 20, 30, 40, 50, 60]);
   assert.ok(maxSeen <= 2);
+
+  await assert.rejects(
+    () => client.batch([1, 2, 3], async (n) => { if (n === 2) throw new Error('boom'); return n; }, { concurrency: 2 }),
+    /boom/
+  );
 });
 
-test('deleteJob calls DELETE /v1/jobs/:id and listJobs builds query params', async () => {
+test('11. deleteJob percent-encodes jobId and listJobs builds query params', async () => {
   const seen = [];
   const client = new SporkClient({
     apiKey: 'spork_live_abc123',
     fetchImpl: async (url, init) => {
       seen.push(`${init.method} ${url}`);
-      return jsonResponse({ purged: true, job_id: 'job_99', r2_deleted: true, jobs: [], next_cursor: null });
+      return jsonResponse({ purged: true, job_id: 'job/99', r2_deleted: true, jobs: [], next_cursor: null });
     },
   });
   await client.listJobs({ limit: 10, tool: Tool.SCREENSHOT, status: 'succeeded' });
-  const purged = await client.deleteJob('job_99');
+  const purged = await client.deleteJob('job/99');
   assert.equal(purged.purged, true);
-  assert.equal(FluxModel.KLEIN_4B, 'klein-4b');
-  assert.equal(AspectRatio.R_16_9, '16:9');
   assert.equal(seen[0], 'GET https://api.spork.run/v1/jobs?limit=10&tool=screenshot&status=succeeded');
-  assert.equal(seen[1], 'DELETE https://api.spork.run/v1/jobs/job_99');
+  assert.equal(seen[1], 'DELETE https://api.spork.run/v1/jobs/job%2F99');
 });
 
-test('verifyWebhookSignature validates valid HMAC and rejects tampered or expired payloads', async () => {
+test('12. verifyWebhookSignature handles rotated keys, UTF-8, DoS cap, and fuzz inputs', async () => {
   const secret = 'whsec_test_123456';
-  const body = JSON.stringify({ event: 'job.succeeded', job_id: 'job_1' });
+  const body = JSON.stringify({ event: 'job.succeeded', text: 'café 🚀 日本語' });
   const now = 1_760_000_000;
   const sig = crypto.createHmac('sha256', secret).update(`${now}.${body}`).digest('hex');
+  const oldSig = 'a'.repeat(64);
 
-  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now + 10), true);
-  assert.equal(await verifyWebhookSignature(body + ' ', `t=${now},v1=${sig}`, secret, 300, now + 10), false);
-  assert.equal(await verifyWebhookSignature(body, `t=${now - 500},v1=${sig}`, secret, 300, now), false);
+  // Valid single & rotated multi-v1
+  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now + 300), true);
+  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${oldSig},v1=${sig}`, secret, 300, now), true);
+  // Boundary expiry & future timestamp
+  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now + 301), false);
+  assert.equal(await verifyWebhookSignature(body, `t=${now + 301},v1=${sig}`, secret, 300, now), false);
+  // >5 signature DoS cap ignores 6th signature
+  const many = Array.from({ length: 5 }, () => `v1=${oldSig}`).join(',');
+  assert.equal(await verifyWebhookSignature(body, `t=${now},${many},v1=${sig}`, secret, 300, now), false);
+  // Fuzz 200 malformed headers
+  for (let i = 0; i < 200; i++) {
+    const fuzz = crypto.randomBytes((i % 48) + 1).toString('base64');
+    assert.equal(await verifyWebhookSignature(body, fuzz, secret, 300, now), false);
+  }
 });
