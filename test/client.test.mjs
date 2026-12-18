@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
-import { AspectRatio, FluxModel, SporkClient, SporkApiError, Tool, verifyWebhookSignature } from '../dist/index.js';
+import { createRequire } from 'node:module';
+import { AspectRatio, FluxModel, SporkClient, SporkApiError, SporkError, Tool, constructWebhookEvent, verifyWebhookSignature } from '../dist/index.js';
 
 function jsonResponse(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -307,4 +308,64 @@ test('13. refuses 302 redirects and never leaks Authorization header', async () 
     await new Promise((r) => trap.close(r));
     await new Promise((r) => srv.close(r));
   }
+});
+
+test('14. batch stops pulling items on first failure, batchSettled preserves partial results, and CJS require works', async () => {
+  const client = new SporkClient({ apiKey: 'spork_live_abc', fetchImpl: async () => jsonResponse({}) });
+  const started = [];
+  await assert.rejects(
+    () =>
+      client.batch(
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        async (n) => {
+          started.push(n);
+          if (n === 1) throw new Error('stop_early');
+          await new Promise((r) => setTimeout(r, 15));
+          return n;
+        },
+        { concurrency: 2 }
+      ),
+    /stop_early/
+  );
+  // Only items 1 and 2 could have started before item 1 rejected; items 3..10 must NOT run
+  assert.ok(started.length <= 3, `batch leaked workers and ran ${started.length} items: ${started}`);
+
+  const settled = await client.batchSettled(
+    [1, 2, 3],
+    async (n) => {
+      if (n === 2) throw new Error('bad_item');
+      return n * 10;
+    },
+    { concurrency: 2 }
+  );
+  assert.equal(settled[0].status, 'fulfilled');
+  assert.equal(settled[0].value, 10);
+  assert.equal(settled[1].status, 'rejected');
+  assert.equal(settled[2].status, 'fulfilled');
+  assert.equal(settled[2].value, 30);
+
+  // Detached fetch `this` check (Cloudflare Workers / browser Illegal invocation guard)
+  let capturedThis = 'unset';
+  const strictFetch = async function () {
+    capturedThis = this;
+    return jsonResponse({ balance_credits: 10 });
+  };
+  const c2 = new SporkClient({ apiKey: 'spork_live_abc', fetchImpl: strictFetch });
+  await c2.getBalance();
+  assert.equal(capturedThis, undefined, 'fetchImpl must not be invoked with this === SporkClient');
+
+  // constructWebhookEvent accepts Uint8Array + options object
+  const secret = 'whsec_test_evt';
+  const now = 1_760_000_000;
+  const payload = JSON.stringify({ event: 'job.succeeded', job_id: 'job_42' });
+  const sig = crypto.createHmac('sha256', secret).update(`${now}.${payload}`).digest('hex');
+  const evt = await constructWebhookEvent(new TextEncoder().encode(payload), `t=${now},v1=${sig}`, secret, { nowSec: now });
+  assert.equal(evt.job_id, 'job_42');
+  await assert.rejects(() => constructWebhookEvent(payload, undefined, secret), SporkError);
+
+  // Dual CJS build check
+  const req = createRequire(import.meta.url);
+  const cjs = req('../dist/cjs/index.js');
+  assert.equal(typeof cjs.SporkClient, 'function');
+  assert.equal(typeof cjs.batchSettled, 'function');
 });

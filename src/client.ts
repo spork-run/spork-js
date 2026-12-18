@@ -1,6 +1,6 @@
-import { batch, type BatchOptions } from './batch.js';
+import { batch, batchSettled, type BatchOptions } from './batch.js';
 import { DEFAULT_BASE_URL, Endpoints, type JobStatus, type Tool } from './constants.js';
-import { SporkApiError } from './errors.js';
+import { SporkApiError, SporkNetworkError, SporkTimeoutError } from './errors.js';
 import type {
   BillingPacksResponse,
   EstimateCostRequest,
@@ -112,8 +112,23 @@ async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 function parseRetryAfter(value: string | null): number | null {
   if (!value) return null;
-  const n = Number(value.trim());
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  const trimmed = value.trim();
+  const n = Number(trimmed);
+  if (Number.isFinite(n) && n >= 0) return n;
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    return Math.max(0, Math.ceil((parsedDate - Date.now()) / 1000));
+  }
+  return null;
+}
+
+function combineSignals(timeoutMs: number, callerSignal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!callerSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([callerSignal, timeoutSignal]);
+  }
+  return callerSignal;
 }
 
 function buildMultipartForm(
@@ -161,7 +176,7 @@ export class SporkClient {
       throw new Error('SporkClient baseUrl must use https:// or http://.');
     }
     this.baseUrl = url.toString().replace(/\/+$/, '');
-    this.fetchFn = options.fetchImpl ?? fetch;
+    this.fetchFn = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.timeoutMs = Math.max(1_000, Math.floor(options.timeoutMs ?? 60_000));
     this.maxRetries = Math.min(5, Math.max(0, Math.floor(options.maxRetries ?? 2)));
     this.autoIdempotencyKey = Boolean(options.autoIdempotencyKey);
@@ -177,6 +192,14 @@ export class SporkClient {
     options?: BatchOptions
   ): Promise<TOut[]> {
     return batch(items, worker, options);
+  }
+
+  batchSettled<TItem, TOut>(
+    items: readonly TItem[],
+    worker: (item: TItem, index: number) => Promise<TOut>,
+    options?: BatchOptions
+  ): Promise<PromiseSettledResult<TOut>[]> {
+    return batchSettled(items, worker, options);
   }
 
   private resolveIdempotencyKey(method: string, cleanPath: string, opts?: CallOptions): string | undefined {
@@ -195,12 +218,14 @@ export class SporkClient {
   ): Promise<Response> {
     const attempts = canRetry ? 1 + this.maxRetries : 1;
     let lastRes: Response | null = null;
+    const fetchFn = this.fetchFn;
     for (let i = 0; i < attempts; i++) {
-      const attemptSignal = callerSignal ?? AbortSignal.timeout(this.timeoutMs);
+      const attemptSignal = combineSignals(this.timeoutMs, callerSignal);
       try {
-        const res = await this.fetchFn(url, { ...makeInit(), redirect: 'manual', signal: attemptSignal });
+        const res = await fetchFn(url, { ...makeInit(), redirect: 'manual', signal: attemptSignal });
         lastRes = res;
-        if (!canRetry || i === attempts - 1 || (res.status !== 429 && res.status !== 502 && res.status !== 503)) {
+        const retryableStatus = res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504;
+        if (!canRetry || i === attempts - 1 || !retryableStatus) {
           return res;
         }
         const retryAfterSec = parseRetryAfter(res.headers.get('retry-after'));
@@ -211,11 +236,21 @@ export class SporkClient {
         const jitterMs = Math.floor(Math.random() * 400);
         const waitMs =
           retryAfterSec !== null && retryAfterSec > 0
-            ? Math.min(15_000, retryAfterSec * 1000 + jitterMs)
+            ? retryAfterSec * 1000 + jitterMs
             : Math.min(4_000, 300 * 2 ** i + jitterMs);
         await abortableSleep(waitMs, callerSignal);
       } catch (err) {
-        if (!canRetry || i === attempts - 1 || callerSignal?.aborted) throw err;
+        if (callerSignal?.aborted) throw err;
+        const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        if (!canRetry || i === attempts - 1) {
+          if (isTimeout) {
+            throw new SporkTimeoutError(`Spork API request timed out after ${this.timeoutMs}ms.`, { cause: err });
+          }
+          throw new SporkNetworkError(
+            err instanceof Error ? err.message : 'Spork API network error.',
+            { cause: err }
+          );
+        }
         await abortableSleep(Math.min(4_000, 300 * 2 ** i), callerSignal);
       }
     }
@@ -223,14 +258,26 @@ export class SporkClient {
   }
 
   private async decodeError(res: Response): Promise<SporkApiError> {
-    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawText = await res.text().catch(() => '');
+    let data: Record<string, unknown> = {};
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          data = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Non-JSON body (e.g. HTML 502) — preserved on rawBody
+      }
+    }
     return new SporkApiError(
       res.status,
       typeof data.error === 'string' ? data.error : `http_${res.status}`,
       typeof data.message === 'string' ? data.message : `Spork API error (HTTP ${res.status})`,
       res.headers.get('x-request-id'),
       data,
-      parseRetryAfter(res.headers.get('retry-after'))
+      parseRetryAfter(res.headers.get('retry-after')),
+      rawText ? rawText.slice(0, 2_000) : null
     );
   }
 
@@ -295,7 +342,15 @@ export class SporkClient {
       opts?.signal
     );
     if (!res.ok) throw await this.decodeError(res);
-    return (await res.json()) as T;
+    const reqId = res.headers.get('x-request-id');
+    const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
+    try {
+      const parsed = (await res.json()) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('non-object');
+      return parsed as T;
+    } catch {
+      throw new SporkApiError(res.status, 'invalid_response', 'Non-JSON response on 2xx status.', reqId, {}, retryAfter);
+    }
   }
 
   private async requestBinary(
@@ -520,7 +575,10 @@ export class SporkClient {
     return this.requestJson('POST', Endpoints.TRANSCRIBE, { ...input, response: 'json' }, opts);
   }
 
-  transcribeRaw(input: Omit<TranscribeAudioRequest, 'response'>, opts?: CallOptions): Promise<RawTextResult> {
+  transcribeRaw(
+    input: Omit<TranscribeAudioRequest, 'response' | 'response_format'> & { response_format?: 'text' | 'srt' | 'vtt' },
+    opts?: CallOptions
+  ): Promise<RawTextResult> {
     return this.requestRawText(
       Endpoints.TRANSCRIBE,
       () => ({ body: JSON.stringify({ ...input, response: 'raw' }), contentType: 'application/json' }),
@@ -538,7 +596,7 @@ export class SporkClient {
 
   transcribeFileRaw(
     file: FileUpload,
-    input: Omit<TranscribeAudioRequest, 'audio_url' | 'audio_b64' | 'response'> = {},
+    input: Omit<TranscribeAudioRequest, 'audio_url' | 'audio_b64' | 'response' | 'response_format'> & { response_format?: 'text' | 'srt' | 'vtt' } = {},
     opts?: CallOptions
   ): Promise<RawTextResult> {
     return this.requestRawText(
