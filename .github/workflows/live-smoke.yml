@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: 24
       - if: steps.check.outputs.skip == 'false'
-        run: npm ci && npm run build
+        run: npm install && npm run build
       - name: Run live smoke against api.spork.run
         if: steps.check.outputs.skip == 'false'
         env:
