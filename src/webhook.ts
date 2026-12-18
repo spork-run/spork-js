@@ -23,6 +23,7 @@ export async function verifyWebhookSignature(
     }
   }
   if (!ts || signatures.length === 0) return false;
+  if (!Number.isFinite(toleranceSeconds) || toleranceSeconds < 0 || !Number.isFinite(nowSec)) return false;
   if (Math.abs(nowSec - ts) > toleranceSeconds) return false;
 
   const key = await crypto.subtle.importKey(

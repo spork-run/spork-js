@@ -198,7 +198,7 @@ export class SporkClient {
     for (let i = 0; i < attempts; i++) {
       const attemptSignal = callerSignal ?? AbortSignal.timeout(this.timeoutMs);
       try {
-        const res = await this.fetchFn(url, { ...makeInit(), redirect: 'error', signal: attemptSignal });
+        const res = await this.fetchFn(url, { ...makeInit(), redirect: 'manual', signal: attemptSignal });
         lastRes = res;
         if (!canRetry || i === attempts - 1 || (res.status !== 429 && res.status !== 502 && res.status !== 503)) {
           return res;

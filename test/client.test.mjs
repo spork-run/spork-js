@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { AspectRatio, FluxModel, SporkClient, SporkApiError, Tool, verifyWebhookSignature } from '../dist/index.js';
 
 function jsonResponse(body, status = 200, headers = {}) {
@@ -10,7 +11,7 @@ function jsonResponse(body, status = 200, headers = {}) {
   });
 }
 
-test('1. sends Bearer auth, SDK header, Idempotency-Key, and redirect: error', async () => {
+test('1. sends Bearer auth, SDK header, Idempotency-Key, and redirect: manual', async () => {
   let captured;
   const client = new SporkClient({
     apiKey: 'spork_live_abc123',
@@ -22,7 +23,7 @@ test('1. sends Bearer auth, SDK header, Idempotency-Key, and redirect: error', a
 
   const job = await client.screenshot({ url: 'https://example.com', viewport_preset: 'desktop' }, { idempotencyKey: 'idem-001' });
   assert.equal(job.job_id, 'job_1');
-  assert.equal(captured.init.redirect, 'error');
+  assert.equal(captured.init.redirect, 'manual');
   assert.equal(captured.init.headers.Authorization, 'Bearer spork_live_abc123');
   assert.equal(captured.init.headers['Idempotency-Key'], 'idem-001');
   assert.match(captured.init.headers['X-Spork-SDK'], /^spork-js\//);
@@ -248,5 +249,38 @@ test('12. verifyWebhookSignature handles rotated keys, UTF-8, DoS cap, and fuzz 
   for (let i = 0; i < 200; i++) {
     const fuzz = crypto.randomBytes((i % 48) + 1).toString('base64');
     assert.equal(await verifyWebhookSignature(body, fuzz, secret, 300, now), false);
+  }
+});
+
+test('13. refuses 302 redirects and never leaks Authorization header', async () => {
+  let trapHits = 0;
+  const trap = http.createServer((_req, res) => {
+    trapHits++;
+    res.end('leaked');
+  });
+  await new Promise((r) => trap.listen(0, '127.0.0.1', r));
+  const trapPort = trap.address().port;
+
+  let redirectHits = 0;
+  const srv = http.createServer((_req, res) => {
+    redirectHits++;
+    res.statusCode = 302;
+    res.setHeader('Location', `http://127.0.0.1:${trapPort}/steal`);
+    res.end('Found');
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const srvPort = srv.address().port;
+
+  try {
+    const client = new SporkClient({ apiKey: 'spork_live_secret', baseUrl: `http://127.0.0.1:${srvPort}`, maxRetries: 2 });
+    await assert.rejects(
+      () => client.getBalance(),
+      (err) => err instanceof SporkApiError && err.status === 302
+    );
+    assert.equal(trapHits, 0);
+    assert.equal(redirectHits, 1);
+  } finally {
+    await new Promise((r) => trap.close(r));
+    await new Promise((r) => srv.close(r));
   }
 });

@@ -20,8 +20,8 @@ npm install @spork-run/sdk
 import { SporkClient } from "@spork-run/sdk";
 
 const spork = new SporkClient({
-  apiKey: process.env.SPORK_API_KEY!,
-  autoIdempotencyKey: true, // safely retry 429/502/503 without double-billing
+  // Reads SPORK_API_KEY from env automatically when omitted
+  autoIdempotencyKey: true,
 });
 
 // Take a website screenshot (1 credit = $0.005)
@@ -83,15 +83,49 @@ const ok = await verifyWebhookSignature(
 );
 ```
 
+## Local File Uploads & Raw Captions
+
+```ts
+import { readFile } from "node:fs/promises";
+
+// Multipart background removal (up to 20 MB)
+const cutout = await spork.removeBackgroundFileBinary(
+  { data: await readFile("./product.jpg"), filename: "product.jpg", contentType: "image/jpeg" },
+  { crop: true, store: false }
+);
+
+// Raw SRT/VTT captions from local audio (up to 12 MB)
+const srt = await spork.transcribeFileRaw(
+  { data: await readFile("./clip.mp3"), filename: "clip.mp3", contentType: "audio/mpeg" },
+  { response_format: "srt" }
+);
+console.log(srt.text);
+```
+
+## Error Handling for Queue Workers
+
+```ts
+import { SporkApiError } from "@spork-run/sdk";
+
+try {
+  await spork.screenshot({ url: "https://example.com" });
+} catch (err) {
+  if (err instanceof SporkApiError) {
+    if (err.isInsufficientCredits) { /* alert billing */ }
+    if (err.isRetryable) { /* requeue after err.retryAfterSeconds */ }
+  }
+}
+```
+
 ## All 8 Tools & Helpers
 
 - `spork.screenshot` / `spork.screenshotBinary` (`POST /v1/screenshot`)
 - `spork.urlToMarkdown` (`POST /v1/markdown`)
 - `spork.urlToJson` (`POST /v1/extract`)
 - `spork.htmlToPdf` / `spork.htmlToPdfBinary` (`POST /v1/pdf`)
-- `spork.removeBackground` / `spork.removeBackgroundBinary` (`POST /v1/bg-remove`)
-- `spork.imageTransform` / `spork.imageTransformBinary` (`POST /v1/image`)
-- `spork.transcribe` (`POST /v1/transcribe`)
+- `spork.removeBackground` / `spork.removeBackgroundBinary` / `spork.removeBackgroundFile` / `spork.removeBackgroundFileBinary` (`POST /v1/bg-remove`)
+- `spork.imageTransform` / `spork.imageTransformBinary` / `spork.imageTransformFile` / `spork.imageTransformFileBinary` (`POST /v1/image`)
+- `spork.transcribe` / `spork.transcribeRaw` / `spork.transcribeFile` / `spork.transcribeFileRaw` (`POST /v1/transcribe`)
 - `spork.generateImage` / `spork.generateImageBinary` (`POST /v1/image-generate`)
 - `spork.getBalance`, `spork.estimateCost`, `spork.listJobs`, `spork.getJob`, `spork.deleteJob`, `spork.downloadJob`, `spork.getUsage`, `spork.getBillingPacks`
 - `spork.getWebhookSecret`, `spork.rotateWebhookSecret`, `spork.testWebhook`, `spork.listWebhookDeliveries`
