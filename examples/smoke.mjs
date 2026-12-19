@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { AspectRatio, FluxModel, SporkApiError, SporkClient, Tool, ViewportPreset } from '../dist/index.js';
+import http from 'node:http';
+import {
+  AspectRatio,
+  constructWebhookEvent,
+  FluxModel,
+  SporkApiError,
+  SporkClient,
+  Tool,
+  ViewportPreset,
+} from '../dist/index.js';
 
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGP4/8gLK2IYWhIAZDKKwbLgKiQAAAAASUVORK5CYII=',
@@ -109,6 +118,83 @@ if (balance.tier !== 'free') {
   console.log('13. generateImageBinary (FLUX.2):', { bytes: gen.bytes.length, job_id: gen.jobId });
 } else {
   console.log('13. generateImageBinary (FLUX.2): skipped on tier=free');
+}
+
+if (process.env.SPORK_WEBHOOK_PUBLIC_URL && process.env.SPORK_WEBHOOK_LISTEN_PORT) {
+  const port = Number(process.env.SPORK_WEBHOOK_LISTEN_PORT);
+  const publicUrl = process.env.SPORK_WEBHOOK_PUBLIC_URL;
+  const healthUrl = new URL('/health', publicUrl).toString();
+  let captured = null;
+  let resolveCaptured;
+  const capturedPromise = new Promise((resolve) => {
+    resolveCaptured = resolve;
+  });
+
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok');
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/webhook') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        captured = { rawBody: Buffer.concat(chunks), headers: req.headers };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":true}');
+        resolveCaptured(captured);
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  try {
+    let tunnelReady = false;
+    for (let i = 0; i < 25; i++) {
+      try {
+        const probe = await fetch(healthUrl, { signal: AbortSignal.timeout(3000) });
+        if (probe.ok && (await probe.text()) === 'ok') {
+          tunnelReady = true;
+          break;
+        }
+      } catch {
+        // Tunnel DNS/routing still warming up
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    assert.ok(tunnelReady, `Quick Tunnel did not become reachable at ${healthUrl}`);
+
+    const { webhook_signing_secret } = await spork.getWebhookSecret();
+    assert.ok(webhook_signing_secret.startsWith('whsec_'), 'expected whsec_ signing secret');
+
+    const ping = await spork.testWebhook(publicUrl);
+    assert.equal(ping.delivered, true, `expected delivered=true, got ${JSON.stringify(ping)}`);
+    assert.equal(ping.http_status, 200);
+
+    const received = await Promise.race([
+      capturedPromise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timed out waiting for webhook POST')), 10_000)),
+    ]);
+    assert.equal(received.headers['x-spork-signature'], undefined, 'legacy X-Spork-Signature must not be sent');
+    assert.equal(received.headers['webhook-id'], ping.delivery_id);
+
+    const evt = await constructWebhookEvent(received.rawBody, received.headers, webhook_signing_secret);
+    assert.equal(evt.event, 'webhook.test');
+    console.log('14. live Standard Webhooks delivery + verification:', {
+      delivery_id: ping.delivery_id,
+      http_status: ping.http_status,
+      latency_ms: ping.latency_ms,
+      event: evt.event,
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+} else {
+  console.log('14. live Standard Webhooks delivery: skipped (set SPORK_WEBHOOK_PUBLIC_URL + SPORK_WEBHOOK_LISTEN_PORT)');
 }
 
 console.log('ALL LIVE SMOKE CHECKS PASSED');
