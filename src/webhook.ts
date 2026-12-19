@@ -26,11 +26,20 @@ export interface WebhookEvent {
   [key: string]: unknown;
 }
 
+function toRawBodyBytes(rawBody: string | Uint8Array | ArrayBuffer): Uint8Array {
+  if (typeof rawBody === 'string') return new TextEncoder().encode(rawBody);
+  return rawBody instanceof ArrayBuffer ? new Uint8Array(rawBody) : rawBody;
+}
+
 function toRawBodyString(rawBody: string | Uint8Array | ArrayBuffer): string {
   if (typeof rawBody === 'string') return rawBody;
   const view = rawBody instanceof ArrayBuffer ? new Uint8Array(rawBody) : rawBody;
   return new TextDecoder().decode(view);
 }
+
+const MAX_WEBHOOK_ID_LENGTH = 256;
+const MAX_SIGNATURE_HEADER_LENGTH = 4096;
+const INVALID_WEBHOOK_ID_RE = /[\x00-\x20\x7f]/;
 
 function getHeader(headers: WebhookHeaders | null | undefined, name: string): string | null {
   if (!headers) return null;
@@ -83,6 +92,13 @@ export async function verifyWebhookSignature(
   const webhookTs = getHeader(headers, WEBHOOK_TIMESTAMP_HEADER)?.trim() ?? '';
   const webhookSig = getHeader(headers, WEBHOOK_SIGNATURE_HEADER)?.trim() ?? '';
   if (!webhookId || !webhookTs || !webhookSig) return false;
+  if (
+    webhookId.length > MAX_WEBHOOK_ID_LENGTH ||
+    INVALID_WEBHOOK_ID_RE.test(webhookId) ||
+    webhookSig.length > MAX_SIGNATURE_HEADER_LENGTH
+  ) {
+    return false;
+  }
 
   const toleranceSeconds =
     typeof toleranceOrOptions === 'number'
@@ -105,33 +121,36 @@ export async function verifyWebhookSignature(
     if (comma <= 0) continue;
     const version = part.slice(0, comma);
     const b64 = part.slice(comma + 1);
-    if (version !== 'v1' || signatures.length >= 5) continue;
+    if (version !== 'v1') continue;
     const decoded = decodeBase64Strict(b64);
     if (decoded && decoded.length === 32) {
       signatures.push(decoded);
+      if (signatures.length >= 5) break;
     }
   }
   if (signatures.length === 0) return false;
 
-  const bodyStr = toRawBodyString(rawBody);
+  const prefixBytes = new TextEncoder().encode(`${webhookId}.${webhookTs}.`);
+  const bodyBytes = toRawBodyBytes(rawBody);
+  const signedBytes = new Uint8Array(prefixBytes.length + bodyBytes.length);
+  signedBytes.set(prefixBytes, 0);
+  signedBytes.set(bodyBytes, prefixBytes.length);
+
   const keyBytes = decodeWebhookSecret(webhookSecret);
   const key = await crypto.subtle.importKey(
     'raw',
     keyBytes as BufferSource,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign']
-  );
-  const mac = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${webhookId}.${webhookTs}.${bodyStr}`))
+    ['verify']
   );
 
-  return signatures.some((sigBytes) => {
-    if (mac.length !== sigBytes.length) return false;
-    let diff = 0;
-    for (let i = 0; i < mac.length; i++) diff |= mac[i]! ^ sigBytes[i]!;
-    return diff === 0;
-  });
+  for (const sigBytes of signatures) {
+    if (await crypto.subtle.verify('HMAC', key, sigBytes as BufferSource, signedBytes)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

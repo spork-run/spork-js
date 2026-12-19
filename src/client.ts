@@ -33,7 +33,7 @@ import type {
   WebhookSecretResponse,
 } from './types.js';
 
-export const SDK_VERSION = '0.1.0';
+export const SDK_VERSION = '0.2.0';
 const SDK_HEADER = `spork-js/${SDK_VERSION}`;
 
 const IDEMPOTENT_TOOL_PATHS = new Set<string>([
@@ -159,7 +159,7 @@ function buildMultipartForm(
 }
 
 export class SporkClient {
-  private readonly apiKey: string;
+  readonly #apiKey: string;
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
   private readonly timeoutMs: number;
@@ -174,7 +174,7 @@ export class SporkClient {
     if (/[\x00-\x1f\x7f]/.test(rawKey)) {
       throw new Error('SporkClient apiKey must not contain control characters.');
     }
-    this.apiKey = rawKey;
+    this.#apiKey = rawKey;
     const rawBaseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
     if (/[\x00-\x1f\x7f]/.test(rawBaseUrl)) {
       throw new Error('SporkClient baseUrl must not contain control characters.');
@@ -188,6 +188,20 @@ export class SporkClient {
     this.timeoutMs = Math.max(1_000, Math.floor(options.timeoutMs ?? 60_000));
     this.maxRetries = Math.min(5, Math.max(0, Math.floor(options.maxRetries ?? 2)));
     this.autoIdempotencyKey = Boolean(options.autoIdempotencyKey);
+  }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      baseUrl: this.baseUrl,
+      timeoutMs: this.timeoutMs,
+      maxRetries: this.maxRetries,
+      autoIdempotencyKey: this.autoIdempotencyKey,
+      apiKey: '[REDACTED]',
+    };
+  }
+
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return `SporkClient(baseUrl=${this.baseUrl}, apiKey=[REDACTED])`;
   }
 
   static newIdempotencyKey(): string {
@@ -298,7 +312,7 @@ export class SporkClient {
     const cleanPath = path.split('?')[0] ?? path;
     const idempotencyKey = this.resolveIdempotencyKey(method, cleanPath, opts);
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
+      Authorization: `Bearer ${this.#apiKey}`,
       Accept: 'application/json',
       'X-Spork-SDK': SDK_HEADER,
     };
@@ -336,7 +350,7 @@ export class SporkClient {
     const cleanPath = path.split('?')[0] ?? path;
     const idempotencyKey = this.resolveIdempotencyKey('POST', cleanPath, opts);
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
+      Authorization: `Bearer ${this.#apiKey}`,
       Accept: 'application/json',
       'X-Spork-SDK': SDK_HEADER,
     };
@@ -370,7 +384,7 @@ export class SporkClient {
     const cleanPath = path.split('?')[0] ?? path;
     const idempotencyKey = this.resolveIdempotencyKey(method, cleanPath, opts);
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
+      Authorization: `Bearer ${this.#apiKey}`,
       Accept: 'application/octet-stream, image/*, application/pdf',
       'X-Spork-SDK': SDK_HEADER,
     };
@@ -406,7 +420,7 @@ export class SporkClient {
     const cleanPath = path.split('?')[0] ?? path;
     const idempotencyKey = this.resolveIdempotencyKey('POST', cleanPath, opts);
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
+      Authorization: `Bearer ${this.#apiKey}`,
       Accept: 'application/octet-stream, image/*, application/pdf',
       'X-Spork-SDK': SDK_HEADER,
     };
@@ -443,7 +457,7 @@ export class SporkClient {
       () => {
         const built = makeBody();
         const headers: Record<string, string> = {
-          Authorization: `Bearer ${this.apiKey}`,
+          Authorization: `Bearer ${this.#apiKey}`,
           Accept: 'text/plain, text/vtt, application/x-subrip',
           'X-Spork-SDK': SDK_HEADER,
         };

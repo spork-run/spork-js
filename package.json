@@ -1,6 +1,6 @@
 {
   "name": "@spork-run/sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency TypeScript and JavaScript SDK for HTML to PDF, website screenshots, URL to Markdown and JSON, background removal, WebP/AVIF image transforms, Whisper transcription, and FLUX.2 over standard Web fetch.",
   "license": "MIT",
   "type": "module",

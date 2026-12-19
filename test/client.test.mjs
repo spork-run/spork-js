@@ -431,4 +431,17 @@ test('15. Ephyra parity: 503 huge Retry-After bails immediately, strict webhook 
   assert.equal(await verifyWebhookSignature(body, { 'webhook-id': id, 'webhook-timestamp': 'bad', 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
   assert.equal(await verifyWebhookSignature(body, { 'webhook-id': id, 'webhook-timestamp': `+${now}`, 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
   assert.equal(await verifyWebhookSignature(body, { 'webhook-id': id, 'webhook-timestamp': '99999999999999999999', 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
+
+  // v0.2.0 hardening: binary Uint8Array exact bytes, control-char webhook-id, >4096 sig header, and client secret redaction
+  const binBody = new Uint8Array([0xef, 0xbb, 0xbf, 0x80, 0xff, 0x7b, 0x7d]);
+  const binSig = crypto
+    .createHmac('sha256', rawKey)
+    .update(Buffer.concat([Buffer.from(`${id}.${now}.`, 'utf8'), Buffer.from(binBody)]))
+    .digest('base64');
+  assert.equal(await verifyWebhookSignature(binBody, { 'webhook-id': id, 'webhook-timestamp': String(now), 'webhook-signature': `v1,${binSig}` }, secret, 300, now), true);
+  assert.equal(await verifyWebhookSignature(body, { 'webhook-id': 'dlv_bad id', 'webhook-timestamp': String(now), 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, { 'webhook-id': id, 'webhook-timestamp': String(now), 'webhook-signature': `v1,${sig} ${'x'.repeat(4100)}` }, secret, 300, now), false);
+  const redactedClient = new SporkClient({ apiKey: 'spork_live_never_leak_js', fetchImpl: async () => jsonResponse({}) });
+  assert.ok(!JSON.stringify(redactedClient).includes('spork_live_never_leak_js'));
+  assert.ok(!String(redactedClient[Symbol.for('nodejs.util.inspect.custom')]()).includes('spork_live_never_leak_js'));
 });
