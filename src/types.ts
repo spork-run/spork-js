@@ -25,6 +25,7 @@ export interface RemoveBackgroundRequest {
   image_file_b64?: string;
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface RemoveBackgroundResponse {
@@ -60,6 +61,7 @@ export interface TransformImageRequest {
   image_file_b64?: string;
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface TransformImageResponse {
@@ -119,6 +121,7 @@ export interface HtmlToPdfRequest {
   block_ads?: boolean;
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface HtmlToPdfResponse {
@@ -178,6 +181,7 @@ export interface ScreenshotWebsiteRequest {
   block_ads?: boolean;
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface ScreenshotWebsiteResponse {
@@ -219,6 +223,7 @@ export interface UrlToMarkdownRequest {
   block_ads?: boolean;
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface UrlToMarkdownResponse {
@@ -259,6 +264,7 @@ export interface UrlToJsonRequest {
   block_ads?: boolean;
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface UrlToJsonResponse {
@@ -287,6 +293,7 @@ export interface TranscribeAudioRequest {
   response?: "json" | "binary" | "raw";
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface TranscribeAudioResponse {
@@ -334,6 +341,7 @@ export interface GenerateImageRequest {
   reference_image_urls?: string[];
   store?: boolean;
   webhook_url?: string;
+  webhook_format?: WebhookFormat;
 }
 
 export interface GenerateImageResponse {
@@ -584,9 +592,21 @@ export interface RotateWebhookSecretResponse {
   rotated: true;
 }
 
+export type WebhookFormat =
+  | 'auto'
+  | 'spork'
+  | 'slack'
+  | 'discord'
+  | 'telegram'
+  | 'teams'
+  | 'google_chat'
+  | 'mattermost'
+  | 'ntfy';
+
 export interface TestWebhookResponse {
   delivery_id: string;
   delivered: boolean;
+  format?: string;
   attempts: number;
   http_status: number | null;
   latency_ms: number;

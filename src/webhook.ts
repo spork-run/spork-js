@@ -1,6 +1,12 @@
 import { SporkError } from './errors.js';
 
-export const WEBHOOK_SIGNATURE_HEADER = 'x-spork-signature';
+export const WEBHOOK_ID_HEADER = 'webhook-id';
+export const WEBHOOK_TIMESTAMP_HEADER = 'webhook-timestamp';
+export const WEBHOOK_SIGNATURE_HEADER = 'webhook-signature';
+
+export type WebhookHeaders =
+  | Headers
+  | Record<string, string | string[] | undefined>;
 
 export interface VerifyWebhookOptions {
   /** Max allowed clock skew in seconds. Default 300. */
@@ -26,17 +32,58 @@ function toRawBodyString(rawBody: string | Uint8Array | ArrayBuffer): string {
   return new TextDecoder().decode(view);
 }
 
+function getHeader(headers: WebhookHeaders | null | undefined, name: string): string | null {
+  if (!headers) return null;
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    return headers.get(name);
+  }
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers as Record<string, string | string[] | undefined>)) {
+    if (k.toLowerCase() !== target) continue;
+    if (Array.isArray(v)) return v[0] ?? null;
+    return typeof v === 'string' ? v : null;
+  }
+  return null;
+}
+
+function decodeBase64Strict(b64: string): Uint8Array | null {
+  if (!b64 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null;
+  try {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function decodeWebhookSecret(webhookSecret: string): Uint8Array {
+  if (webhookSecret.startsWith('whsec_')) {
+    const raw = webhookSecret.slice(6);
+    const decoded = decodeBase64Strict(raw);
+    if (decoded && decoded.length > 0) return decoded;
+  }
+  return new TextEncoder().encode(webhookSecret);
+}
+
 /**
- * Verify an X-Spork-Signature header (`t=<unix>,v1=<hex>`) in constant time.
+ * Verify Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`)
+ * in constant time using HMAC-SHA256 over `${id}.${timestamp}.${rawBody}`.
  */
 export async function verifyWebhookSignature(
   rawBody: string | Uint8Array | ArrayBuffer,
-  signatureHeader: string | null | undefined,
+  headers: WebhookHeaders | null | undefined,
   webhookSecret: string | null | undefined,
   toleranceOrOptions: number | VerifyWebhookOptions = 300,
   nowSecArg?: number
 ): Promise<boolean> {
-  if (!signatureHeader || !webhookSecret) return false;
+  if (!headers || !webhookSecret) return false;
+  const webhookId = getHeader(headers, WEBHOOK_ID_HEADER)?.trim() ?? '';
+  const webhookTs = getHeader(headers, WEBHOOK_TIMESTAMP_HEADER)?.trim() ?? '';
+  const webhookSig = getHeader(headers, WEBHOOK_SIGNATURE_HEADER)?.trim() ?? '';
+  if (!webhookId || !webhookTs || !webhookSig) return false;
+
   const toleranceSeconds =
     typeof toleranceOrOptions === 'number'
       ? toleranceOrOptions
@@ -46,59 +93,61 @@ export async function verifyWebhookSignature(
       ? (nowSecArg ?? Math.floor(Date.now() / 1000))
       : (toleranceOrOptions.nowSec ?? Math.floor(Date.now() / 1000));
 
-  let ts: number | null = null;
-  const signatures: string[] = [];
-
-  for (const part of signatureHeader.split(',')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const k = part.slice(0, eq).trim();
-    const v = part.slice(eq + 1).trim();
-    if (k === 't') {
-      if (ts !== null || !/^[0-9]+$/.test(v)) return false;
-      const parsed = Number(v);
-      if (!Number.isSafeInteger(parsed) || parsed <= 0) return false;
-      ts = parsed;
-    } else if (k === 'v1' && /^[0-9a-f]{64}$/i.test(v) && signatures.length < 5) {
-      signatures.push(v.toLowerCase());
-    }
-  }
-  if (!ts || signatures.length === 0) return false;
+  if (!/^[0-9]+$/.test(webhookTs)) return false;
+  const ts = Number(webhookTs);
+  if (!Number.isSafeInteger(ts) || ts <= 0) return false;
   if (!Number.isFinite(toleranceSeconds) || toleranceSeconds < 0 || !Number.isFinite(nowSec)) return false;
   if (Math.abs(nowSec - ts) > toleranceSeconds) return false;
 
+  const signatures: Uint8Array[] = [];
+  for (const part of webhookSig.split(/\s+/)) {
+    const comma = part.indexOf(',');
+    if (comma <= 0) continue;
+    const version = part.slice(0, comma);
+    const b64 = part.slice(comma + 1);
+    if (version !== 'v1' || signatures.length >= 5) continue;
+    const decoded = decodeBase64Strict(b64);
+    if (decoded && decoded.length === 32) {
+      signatures.push(decoded);
+    }
+  }
+  if (signatures.length === 0) return false;
+
   const bodyStr = toRawBodyString(rawBody);
+  const keyBytes = decodeWebhookSecret(webhookSecret);
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(webhookSecret),
+    keyBytes as BufferSource,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
   );
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${ts}.${bodyStr}`));
-  const expected = Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, '0')).join('');
+  const mac = new Uint8Array(
+    await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${webhookId}.${webhookTs}.${bodyStr}`))
+  );
 
-  return signatures.some((sigHex) => {
-    if (expected.length !== sigHex.length) return false;
+  return signatures.some((sigBytes) => {
+    if (mac.length !== sigBytes.length) return false;
     let diff = 0;
-    for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sigHex.charCodeAt(i);
+    for (let i = 0; i < mac.length; i++) diff |= mac[i]! ^ sigBytes[i]!;
     return diff === 0;
   });
 }
 
 /**
- * Verify X-Spork-Signature and parse the JSON WebhookEvent payload.
+ * Verify Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`)
+ * and parse the JSON WebhookEvent payload.
  * Throws SporkError if the signature is invalid or the body is not valid JSON.
  */
 export async function constructWebhookEvent(
   rawBody: string | Uint8Array | ArrayBuffer,
-  signatureHeader: string | null | undefined,
+  headers: WebhookHeaders | null | undefined,
   webhookSecret: string | null | undefined,
   options?: VerifyWebhookOptions
 ): Promise<WebhookEvent> {
-  const ok = await verifyWebhookSignature(rawBody, signatureHeader, webhookSecret, options ?? {});
+  const ok = await verifyWebhookSignature(rawBody, headers, webhookSecret, options ?? {});
   if (!ok) {
-    throw new SporkError('Invalid or expired X-Spork-Signature header.');
+    throw new SporkError('Invalid or expired Standard Webhooks signature.');
   }
   try {
     const parsed = JSON.parse(toRawBodyString(rawBody)) as unknown;

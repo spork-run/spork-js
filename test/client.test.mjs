@@ -252,28 +252,44 @@ test('11. deleteJob percent-encodes jobId and listJobs builds query params', asy
   assert.equal(seen[1], 'DELETE https://api.spork.run/v1/jobs/job%2F99');
 });
 
-test('12. verifyWebhookSignature handles rotated keys, UTF-8, DoS cap, and fuzz inputs', async () => {
-  const secret = 'whsec_test_123456';
+test('12. verifyWebhookSignature handles Standard Webhooks, rotated keys, UTF-8, DoS cap, and fuzz inputs', async () => {
+  const rawKey = crypto.randomBytes(32);
+  const secret = `whsec_${rawKey.toString('base64')}`;
+  const id = 'dlv_0123456789abcdef01234567';
   const body = JSON.stringify({ event: 'job.succeeded', text: 'café 🚀 日本語' });
   const now = 1_760_000_000;
-  const sig = crypto.createHmac('sha256', secret).update(`${now}.${body}`).digest('hex');
-  const oldSig = 'a'.repeat(64);
+  const sig = crypto.createHmac('sha256', rawKey).update(`${id}.${now}.${body}`).digest('base64');
+  const oldSig = crypto.randomBytes(32).toString('base64');
+  const mkHeaders = (sigHeader, tsVal = String(now)) => ({
+    'Webhook-Id': id,
+    'Webhook-Timestamp': tsVal,
+    'Webhook-Signature': sigHeader,
+  });
 
-  // Valid single, uppercase hex, & rotated multi-v1
-  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now + 300), true);
-  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now - 300), true);
-  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig.toUpperCase()}`, secret, 300, now), true);
-  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${oldSig},v1=${sig}`, secret, 300, now), true);
-  // Exact boundary expiry (+301 / -301)
-  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now + 301), false);
-  assert.equal(await verifyWebhookSignature(body, `t=${now},v1=${sig}`, secret, 300, now - 301), false);
+  // Valid single, Fetch Headers instance, rotated multi-v1, & legacy whsec_spork_* UTF-8 fallback
+  assert.equal(await verifyWebhookSignature(body, mkHeaders(`v1,${sig}`), secret, 300, now + 300), true);
+  assert.equal(await verifyWebhookSignature(body, mkHeaders(`v1,${sig}`), secret, 300, now - 300), true);
+  assert.equal(await verifyWebhookSignature(body, new Headers(mkHeaders(`v1,${sig}`)), secret, 300, now), true);
+  assert.equal(await verifyWebhookSignature(body, mkHeaders(`v1,${oldSig} v1,${sig}`), secret, 300, now), true);
+  const evt = await constructWebhookEvent(body, mkHeaders(`v1,${sig}`), secret, { toleranceSeconds: 300, nowSec: now });
+  assert.equal(evt.event, 'job.succeeded');
+
+  const legacySecret = 'whsec_spork_legacy_hex_secret';
+  const legacySig = crypto.createHmac('sha256', legacySecret).update(`${id}.${now}.${body}`).digest('base64');
+  assert.equal(await verifyWebhookSignature(body, mkHeaders(`v1,${legacySig}`), legacySecret, 300, now), true);
+
+  // Exact boundary expiry (+301 / -301) & tampered body
+  assert.equal(await verifyWebhookSignature(body, mkHeaders(`v1,${sig}`), secret, 300, now + 301), false);
+  assert.equal(await verifyWebhookSignature(body, mkHeaders(`v1,${sig}`), secret, 300, now - 301), false);
+  assert.equal(await verifyWebhookSignature(`${body} `, mkHeaders(`v1,${sig}`), secret, 300, now), false);
+
   // >5 signature DoS cap ignores 6th signature
-  const many = Array.from({ length: 5 }, () => `v1=${oldSig}`).join(',');
-  assert.equal(await verifyWebhookSignature(body, `t=${now},${many},v1=${sig}`, secret, 300, now), false);
+  const many = Array.from({ length: 5 }, () => `v1,${oldSig}`).join(' ');
+  assert.equal(await verifyWebhookSignature(body, mkHeaders(`${many} v1,${sig}`), secret, 300, now), false);
   // Fuzz 200 malformed headers
   for (let i = 0; i < 200; i++) {
     const fuzz = crypto.randomBytes((i % 48) + 1).toString('base64');
-    assert.equal(await verifyWebhookSignature(body, fuzz, secret, 300, now), false);
+    assert.equal(await verifyWebhookSignature(body, mkHeaders(fuzz), secret, 300, now), false);
   }
 });
 
@@ -355,11 +371,18 @@ test('14. batch stops pulling items on first failure, batchSettled preserves par
   assert.equal(capturedThis, undefined, 'fetchImpl must not be invoked with this === SporkClient');
 
   // constructWebhookEvent accepts Uint8Array + options object
-  const secret = 'whsec_test_evt';
+  const rawKey = crypto.randomBytes(32);
+  const secret = `whsec_${rawKey.toString('base64')}`;
+  const id = 'dlv_evt_42';
   const now = 1_760_000_000;
   const payload = JSON.stringify({ event: 'job.succeeded', job_id: 'job_42' });
-  const sig = crypto.createHmac('sha256', secret).update(`${now}.${payload}`).digest('hex');
-  const evt = await constructWebhookEvent(new TextEncoder().encode(payload), `t=${now},v1=${sig}`, secret, { nowSec: now });
+  const sig = crypto.createHmac('sha256', rawKey).update(`${id}.${now}.${payload}`).digest('base64');
+  const evt = await constructWebhookEvent(
+    new TextEncoder().encode(payload),
+    { 'webhook-id': id, 'webhook-timestamp': String(now), 'webhook-signature': `v1,${sig}` },
+    secret,
+    { nowSec: now }
+  );
   assert.equal(evt.job_id, 'job_42');
   await assert.rejects(() => constructWebhookEvent(payload, undefined, secret), SporkError);
 
@@ -397,13 +420,15 @@ test('15. Ephyra parity: 503 huge Retry-After bails immediately, strict webhook 
   assert.equal(calls, 1, '503 with Retry-After > 30 must not retry');
   assert.ok(Date.now() - start < 2000, '503 with Retry-After > 30 must not sleep');
 
-  // Strict webhook t=: reject duplicate t=, malformed t=, + prefix, and unsafe integer
-  const secret = 'whsec_strict';
+  // Strict webhook-timestamp: reject missing id, malformed ts, + prefix, and unsafe integer
+  const rawKey = crypto.randomBytes(32);
+  const secret = `whsec_${rawKey.toString('base64')}`;
+  const id = 'dlv_strict_1';
   const now = 1_760_000_000;
   const body = '{"event":"job.succeeded"}';
-  const sig = crypto.createHmac('sha256', secret).update(`${now}.${body}`).digest('hex');
-  assert.equal(await verifyWebhookSignature(body, `t=${now},t=${now},v1=${sig}`, secret, 300, now), false);
-  assert.equal(await verifyWebhookSignature(body, `t=bad,t=${now},v1=${sig}`, secret, 300, now), false);
-  assert.equal(await verifyWebhookSignature(body, `t=+${now},v1=${sig}`, secret, 300, now), false);
-  assert.equal(await verifyWebhookSignature(body, `t=99999999999999999999,v1=${sig}`, secret, 300, now), false);
+  const sig = crypto.createHmac('sha256', rawKey).update(`${id}.${now}.${body}`).digest('base64');
+  assert.equal(await verifyWebhookSignature(body, { 'webhook-id': '', 'webhook-timestamp': String(now), 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, { 'webhook-id': id, 'webhook-timestamp': 'bad', 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, { 'webhook-id': id, 'webhook-timestamp': `+${now}`, 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
+  assert.equal(await verifyWebhookSignature(body, { 'webhook-id': id, 'webhook-timestamp': '99999999999999999999', 'webhook-signature': `v1,${sig}` }, secret, 300, now), false);
 });

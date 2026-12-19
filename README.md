@@ -130,12 +130,12 @@ try {
 ## Verify Webhook Signatures
 
 ```ts
-import { constructWebhookEvent, WEBHOOK_SIGNATURE_HEADER } from "@spork-run/sdk";
+import { constructWebhookEvent } from "@spork-run/sdk";
 
-// Verifies HMAC-SHA256 signature + replay window and returns parsed WebhookEvent
+// Verifies Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature)
 const event = await constructWebhookEvent(
   rawBody, // string | Uint8Array | ArrayBuffer
-  request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+  request.headers, // Headers | Record<string, string | string[] | undefined>
   process.env.SPORK_WEBHOOK_SECRET!
 );
 ```

@@ -20,6 +20,7 @@ import type {
   ScreenshotWebsiteRequest,
   ScreenshotWebsiteResponse,
   TestWebhookResponse,
+  WebhookFormat,
   TranscribeAudioRequest,
   TranscribeAudioResponse,
   TransformImageRequest,
@@ -629,8 +630,17 @@ export class SporkClient {
     return this.requestJson('POST', Endpoints.WEBHOOK_SECRET_ROTATE, {}, opts);
   }
 
-  testWebhook(webhookUrl: string, opts?: CallOptions): Promise<TestWebhookResponse> {
-    return this.requestJson('POST', Endpoints.WEBHOOK_TEST, { webhook_url: webhookUrl }, opts);
+  testWebhook(
+    webhookUrl: string,
+    opts?: CallOptions & { webhook_format?: WebhookFormat }
+  ): Promise<TestWebhookResponse> {
+    const { webhook_format, ...callOpts } = opts ?? {};
+    return this.requestJson(
+      'POST',
+      Endpoints.WEBHOOK_TEST,
+      { webhook_url: webhookUrl, ...(webhook_format ? { webhook_format } : {}) },
+      callOpts
+    );
   }
 
   listWebhookDeliveries(limit = 25, opts?: CallOptions): Promise<ListWebhookDeliveriesResponse> {
