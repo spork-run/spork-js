@@ -15,8 +15,29 @@ export interface VerifyWebhookOptions {
   nowSec?: number;
 }
 
+/** Event payload: the tool's JSON response for `job.succeeded`. */
+export interface WebhookEventData {
+  job_id?: string;
+  tool?: string;
+  status?: string;
+  url?: string | null;
+  expires_at?: string | null;
+  credits_used?: number;
+  credits_charged?: number;
+  latency_ms?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * Signed Spork webhook (`spork` format): `{ id, event, timestamp, data }`.
+ * `constructWebhookEvent` also copies `data.job_id`, `tool`, `status`, `url`, `expires_at`
+ * and `credits_used` onto the top level for convenience.
+ */
 export interface WebhookEvent {
+  id?: string;
   event: 'job.succeeded' | 'webhook.test' | (string & {});
+  timestamp?: string;
+  data?: WebhookEventData;
   job_id?: string;
   tool?: string;
   status?: string;
@@ -74,6 +95,22 @@ function decodeWebhookSecret(webhookSecret: string): Uint8Array {
     if (decoded && decoded.length > 0) return decoded;
   }
   return new TextEncoder().encode(webhookSecret);
+}
+
+const HOISTED_FIELDS = ['job_id', 'tool', 'status', 'url', 'expires_at', 'credits_used'] as const;
+
+function hoistWebhookData(evt: WebhookEvent): WebhookEvent {
+  const data = evt.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return evt;
+  for (const key of HOISTED_FIELDS) {
+    if (evt[key] === undefined && data[key] !== undefined) {
+      (evt as Record<string, unknown>)[key] = data[key];
+    }
+  }
+  if (evt.credits_used === undefined && typeof data.credits_charged === 'number') {
+    evt.credits_used = data.credits_charged;
+  }
+  return evt;
 }
 
 /**
@@ -173,7 +210,7 @@ export async function constructWebhookEvent(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('non-object');
     }
-    return parsed as WebhookEvent;
+    return hoistWebhookData(parsed as WebhookEvent);
   } catch {
     throw new SporkError('Webhook payload is not a valid JSON object.');
   }

@@ -151,10 +151,11 @@ try {
     );
     if (webhookSecret) {
       const evt = await constructWebhookEvent(received.rawBody, received.headers, webhookSecret);
-      const evtJobId = evt.data && typeof evt.data === 'object' ? evt.data.job_id : evt.job_id;
+      const evtJobId = evt.data?.job_id;
       assert.equal(evt.event, 'job.succeeded');
       assert.equal(evt.id, received.headers['webhook-id']);
-      assert.equal(evtJobId, shot.job_id);
+      assert.equal(evtJobId, shot.job_id, 'typed WebhookEvent.data.job_id');
+      assert.equal(evt.job_id, shot.job_id, 'WebhookEvent.job_id is hoisted from data');
       console.log('8b. live Standard Webhooks delivery + HMAC signature verified:', {
         webhook_id: received.headers['webhook-id'],
         job_id: evtJobId,

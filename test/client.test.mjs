@@ -375,7 +375,12 @@ test('14. batch stops pulling items on first failure, batchSettled preserves par
   const secret = `whsec_${rawKey.toString('base64')}`;
   const id = 'dlv_evt_42';
   const now = 1_760_000_000;
-  const payload = JSON.stringify({ event: 'job.succeeded', job_id: 'job_42' });
+  const payload = JSON.stringify({
+    id,
+    event: 'job.succeeded',
+    timestamp: '2025-10-09T08:53:20.000Z',
+    data: { job_id: 'job_42', status: 'succeeded', url: 'https://cdn.sporkrun.com/r/job_42.png', credits_used: 2, latency_ms: 812 },
+  });
   const sig = crypto.createHmac('sha256', rawKey).update(`${id}.${now}.${payload}`).digest('base64');
   const evt = await constructWebhookEvent(
     new TextEncoder().encode(payload),
@@ -383,7 +388,12 @@ test('14. batch stops pulling items on first failure, batchSettled preserves par
     secret,
     { nowSec: now }
   );
-  assert.equal(evt.job_id, 'job_42');
+  assert.equal(evt.id, id);
+  assert.equal(evt.data?.job_id, 'job_42');
+  assert.equal(evt.data?.latency_ms, 812);
+  assert.equal(evt.job_id, 'job_42', 'data.job_id is copied to the top level');
+  assert.equal(evt.url, 'https://cdn.sporkrun.com/r/job_42.png');
+  assert.equal(evt.credits_used, 2);
   await assert.rejects(() => constructWebhookEvent(payload, undefined, secret), SporkError);
 
   // Dual CJS build check
