@@ -5,10 +5,21 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Registry target to publish to'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - npm
+          - jsr
 
 jobs:
   publish:
     name: Publish @spork-run/sdk to npm (OIDC Trusted Publishing)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'npm'
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -23,3 +34,20 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm publish --provenance --access public
+
+  publish-jsr:
+    name: Publish @spork-run/sdk to JSR (OIDC Trusted Publishing)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'jsr'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx --yes jsr publish
