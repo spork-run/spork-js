@@ -151,19 +151,23 @@ try {
     );
     if (webhookSecret) {
       const evt = await constructWebhookEvent(received.rawBody, received.headers, webhookSecret);
+      const evtJobId = evt.data && typeof evt.data === 'object' ? evt.data.job_id : evt.job_id;
       assert.equal(evt.event, 'job.succeeded');
-      assert.equal(evt.job_id, shot.job_id);
+      assert.equal(evt.id, received.headers['webhook-id']);
+      assert.equal(evtJobId, shot.job_id);
       console.log('8b. live Standard Webhooks delivery + HMAC signature verified:', {
         webhook_id: received.headers['webhook-id'],
-        job_id: evt.job_id,
+        job_id: evtJobId,
       });
     } else {
       const parsed = JSON.parse(received.rawBody.toString('utf8'));
+      const parsedJobId = parsed.data && typeof parsed.data === 'object' ? parsed.data.job_id : parsed.job_id;
       assert.equal(parsed.event, 'job.succeeded');
-      assert.equal(parsed.job_id, shot.job_id);
+      assert.equal(parsed.id, received.headers['webhook-id']);
+      assert.equal(parsedJobId, shot.job_id);
       console.log('8b. live Standard Webhooks delivery verified (set SPORK_CI_WEBHOOK_SECRET for full HMAC check):', {
         webhook_id: received.headers['webhook-id'],
-        job_id: parsed.job_id,
+        job_id: parsedJobId,
       });
     }
   }
