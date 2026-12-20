@@ -40,6 +40,7 @@ jobs:
         if: steps.check.outputs.skip == 'false'
         env:
           SPORK_API_KEY: ${{ secrets.SPORK_CI_API_KEY }}
+          SPORK_WEBHOOK_SECRET: ${{ secrets.SPORK_CI_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64

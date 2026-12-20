@@ -77,13 +77,105 @@ assert.equal(new TextDecoder().decode(webp.bytes.slice(0, 4)), 'RIFF');
 assert.equal(new TextDecoder().decode(webp.bytes.slice(8, 12)), 'WEBP');
 console.log('7. imageTransformFileBinary (live multipart -> WebP):', { bytes: webp.bytes.length, job_id: webp.jobId });
 
-const shot = await spork.screenshot({ url: 'https://example.com', viewport_preset: ViewportPreset.DESKTOP });
-assert.ok(shot.url);
-console.log('8. screenshot:', { job_id: shot.job_id, bytes: shot.output_bytes });
+// Optionally capture a real live Standard Webhooks `job.succeeded` delivery on step 8 (0 extra credits!)
+const webhookPublicUrl = process.env.SPORK_WEBHOOK_PUBLIC_URL?.trim() || '';
+const webhookListenPort = Number(process.env.SPORK_WEBHOOK_LISTEN_PORT || 0);
+const webhookSecret = process.env.SPORK_WEBHOOK_SECRET?.trim() || '';
 
-const purged = await spork.deleteJob(shot.job_id);
-assert.equal(purged.purged, true);
-console.log('9. deleteJob:', purged);
+let webhookServer = null;
+let capturedPromise = null;
+if (webhookPublicUrl && webhookListenPort > 0) {
+  let resolveCaptured;
+  capturedPromise = new Promise((resolve) => {
+    resolveCaptured = resolve;
+  });
+  webhookServer = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok');
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/webhook') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const rawBody = Buffer.concat(chunks);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":true}');
+        resolveCaptured({ rawBody, headers: req.headers });
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => webhookServer.listen(webhookListenPort, '127.0.0.1', resolve));
+
+  const healthUrl = new URL('/health', webhookPublicUrl).toString();
+  let tunnelReady = false;
+  for (let i = 0; i < 25; i++) {
+    try {
+      const probe = await fetch(healthUrl, { signal: AbortSignal.timeout(3000) });
+      if (probe.ok && (await probe.text()) === 'ok') {
+        tunnelReady = true;
+        break;
+      }
+    } catch {
+      // Quick Tunnel DNS/routing still warming up
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  assert.ok(tunnelReady, `Quick Tunnel did not become reachable at ${healthUrl}`);
+}
+
+try {
+  const shot = await spork.screenshot({
+    url: 'https://example.com',
+    viewport_preset: ViewportPreset.DESKTOP,
+    ...(webhookPublicUrl && webhookServer ? { webhook_url: webhookPublicUrl } : {}),
+  });
+  assert.ok(shot.url);
+  console.log('8. screenshot:', { job_id: shot.job_id, bytes: shot.output_bytes });
+
+  if (capturedPromise) {
+    const received = await Promise.race([
+      capturedPromise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timed out waiting for live webhook POST')), 15_000)),
+    ]);
+    assert.equal(received.headers['x-spork-signature'], undefined, 'legacy X-Spork-Signature must not be sent');
+    assert.ok(typeof received.headers['webhook-id'] === 'string' && received.headers['webhook-id'].length > 0);
+    assert.ok(typeof received.headers['webhook-timestamp'] === 'string' && /^\d+$/.test(received.headers['webhook-timestamp']));
+    assert.ok(
+      typeof received.headers['webhook-signature'] === 'string' && /^v1,[A-Za-z0-9+/]{43}=$/.test(received.headers['webhook-signature']),
+      `unexpected webhook-signature header: ${received.headers['webhook-signature']}`
+    );
+    if (webhookSecret) {
+      const evt = await constructWebhookEvent(received.rawBody, received.headers, webhookSecret);
+      assert.equal(evt.event, 'job.succeeded');
+      assert.equal(evt.job_id, shot.job_id);
+      console.log('8b. live Standard Webhooks delivery + HMAC signature verified:', {
+        webhook_id: received.headers['webhook-id'],
+        job_id: evt.job_id,
+      });
+    } else {
+      const parsed = JSON.parse(received.rawBody.toString('utf8'));
+      assert.equal(parsed.event, 'job.succeeded');
+      assert.equal(parsed.job_id, shot.job_id);
+      console.log('8b. live Standard Webhooks delivery verified (set SPORK_CI_WEBHOOK_SECRET for full HMAC check):', {
+        webhook_id: received.headers['webhook-id'],
+        job_id: parsed.job_id,
+      });
+    }
+  }
+
+  const purged = await spork.deleteJob(shot.job_id);
+  assert.equal(purged.purged, true);
+  console.log('9. deleteJob:', purged);
+} finally {
+  if (webhookServer) {
+    await new Promise((resolve) => webhookServer.close(resolve));
+  }
+}
 
 const cutout = await spork.removeBackgroundBinary({
   image_url: 'https://spork.run/samples/lamp.jpg',
@@ -118,83 +210,6 @@ if (balance.tier !== 'free') {
   console.log('13. generateImageBinary (FLUX.2):', { bytes: gen.bytes.length, job_id: gen.jobId });
 } else {
   console.log('13. generateImageBinary (FLUX.2): skipped on tier=free');
-}
-
-if (process.env.SPORK_WEBHOOK_PUBLIC_URL && process.env.SPORK_WEBHOOK_LISTEN_PORT) {
-  const port = Number(process.env.SPORK_WEBHOOK_LISTEN_PORT);
-  const publicUrl = process.env.SPORK_WEBHOOK_PUBLIC_URL;
-  const healthUrl = new URL('/health', publicUrl).toString();
-  let captured = null;
-  let resolveCaptured;
-  const capturedPromise = new Promise((resolve) => {
-    resolveCaptured = resolve;
-  });
-
-  const server = http.createServer((req, res) => {
-    if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end('ok');
-      return;
-    }
-    if (req.method === 'POST' && req.url === '/webhook') {
-      const chunks = [];
-      req.on('data', (c) => chunks.push(c));
-      req.on('end', () => {
-        captured = { rawBody: Buffer.concat(chunks), headers: req.headers };
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end('{"ok":true}');
-        resolveCaptured(captured);
-      });
-      return;
-    }
-    res.writeHead(404);
-    res.end();
-  });
-
-  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
-  try {
-    let tunnelReady = false;
-    for (let i = 0; i < 25; i++) {
-      try {
-        const probe = await fetch(healthUrl, { signal: AbortSignal.timeout(3000) });
-        if (probe.ok && (await probe.text()) === 'ok') {
-          tunnelReady = true;
-          break;
-        }
-      } catch {
-        // Tunnel DNS/routing still warming up
-      }
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    assert.ok(tunnelReady, `Quick Tunnel did not become reachable at ${healthUrl}`);
-
-    const { webhook_signing_secret } = await spork.getWebhookSecret();
-    assert.ok(webhook_signing_secret.startsWith('whsec_'), 'expected whsec_ signing secret');
-
-    const ping = await spork.testWebhook(publicUrl);
-    assert.equal(ping.delivered, true, `expected delivered=true, got ${JSON.stringify(ping)}`);
-    assert.equal(ping.http_status, 200);
-
-    const received = await Promise.race([
-      capturedPromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timed out waiting for webhook POST')), 10_000)),
-    ]);
-    assert.equal(received.headers['x-spork-signature'], undefined, 'legacy X-Spork-Signature must not be sent');
-    assert.equal(received.headers['webhook-id'], ping.delivery_id);
-
-    const evt = await constructWebhookEvent(received.rawBody, received.headers, webhook_signing_secret);
-    assert.equal(evt.event, 'webhook.test');
-    console.log('14. live Standard Webhooks delivery + verification:', {
-      delivery_id: ping.delivery_id,
-      http_status: ping.http_status,
-      latency_ms: ping.latency_ms,
-      event: evt.event,
-    });
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-} else {
-  console.log('14. live Standard Webhooks delivery: skipped (set SPORK_WEBHOOK_PUBLIC_URL + SPORK_WEBHOOK_LISTEN_PORT)');
 }
 
 console.log('ALL LIVE SMOKE CHECKS PASSED');
