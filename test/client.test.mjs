@@ -573,6 +573,8 @@ test('19. body-read timeout/socket failures map to SporkTimeoutError/SporkNetwor
 test('20. timeout still applies with a caller signal when AbortSignal.any is unavailable', async () => {
   const original = AbortSignal.any;
   AbortSignal.any = undefined;
+  // AbortSignal.timeout timers are unref'd; keep the event loop alive while the fake fetch waits.
+  const keepAlive = setInterval(() => {}, 1_000);
   try {
     const client = new SporkClient({
       apiKey: 'spork_live_abc123',
@@ -592,6 +594,7 @@ test('20. timeout still applies with a caller signal when AbortSignal.any is una
     ac2.abort(reason);
     await assert.rejects(() => p, (err) => err === reason);
   } finally {
+    clearInterval(keepAlive);
     AbortSignal.any = original;
   }
 });
