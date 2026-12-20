@@ -155,6 +155,8 @@ const event = await constructWebhookEvent(
 
 Account, jobs & webhooks (0 credits): `getBalance`, `estimateCost`, `listJobs`, `getJob`, `deleteJob`, `downloadJob`, `getUsage`, `getBillingPacks`, `getWebhookSecret`, `rotateWebhookSecret`, `testWebhook`, `listWebhookDeliveries`.
 
+Billing (owner or billing credentials): `createBillingCheckout` (returns a Stripe `checkout_url` for a credit pack or monthly plan), `createBillingPortal`, `listBillingSubscriptions`.
+
 ## Security & Supply Chain
 
 - **Zero dependencies & plain source**: Unminified TypeScript compiler output with `.d.ts` and sourcemaps. No bundler blobs, no `postinstall` scripts, and no telemetry.

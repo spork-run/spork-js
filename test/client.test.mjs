@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { createRequire } from 'node:module';
-import { AspectRatio, FluxModel, SporkClient, SporkApiError, SporkError, Tool, constructWebhookEvent, verifyWebhookSignature } from '../dist/index.js';
+import { AspectRatio, FluxModel, SporkClient, SporkApiError, SporkError, SporkNetworkError, SporkTimeoutError, Tool, constructWebhookEvent, verifyWebhookSignature } from '../dist/index.js';
 
 function jsonResponse(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -454,4 +454,191 @@ test('15. Ephyra parity: 503 huge Retry-After bails immediately, strict webhook 
   const redactedClient = new SporkClient({ apiKey: 'spork_live_never_leak_js', fetchImpl: async () => jsonResponse({}) });
   assert.ok(!JSON.stringify(redactedClient).includes('spork_live_never_leak_js'));
   assert.ok(!String(redactedClient[Symbol.for('nodejs.util.inspect.custom')]()).includes('spork_live_never_leak_js'));
+});
+
+test('16. binary + raw results expose X-Credits-Remaining, Idempotent-Replayed and X-Result-Url', async () => {
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async (_url, init) => {
+      const isRaw = String(init.headers.Accept).startsWith('text/');
+      return new Response(isRaw ? 'hello' : new Uint8Array([1, 2]), {
+        status: 200,
+        headers: {
+          'content-type': isRaw ? 'text/plain' : 'image/png',
+          'x-job-id': 'job_h',
+          'x-credits-charged': '2',
+          'x-credits-remaining': '998',
+          'x-result-url': 'https://api.spork.run/r/abc',
+          'idempotent-replayed': 'true',
+        },
+      });
+    },
+  });
+  const bin = await client.screenshotBinary({ url: 'https://example.com' });
+  assert.equal(bin.creditsRemaining, 998);
+  assert.equal(bin.idempotentReplay, true);
+  assert.equal(bin.resultUrl, 'https://api.spork.run/r/abc');
+  const raw = await client.transcribeRaw({ audio_url: 'https://example.com/a.mp3' });
+  assert.equal(raw.creditsRemaining, 998);
+  assert.equal(raw.idempotentReplay, true);
+  assert.equal(raw.resultUrl, 'https://api.spork.run/r/abc');
+
+  const bare = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async () => new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/png', 'x-job-id': 'job_d' } }),
+  });
+  const dl = await bare.downloadJob('job_d');
+  assert.equal(dl.creditsCharged, 0);
+  assert.equal(dl.creditsRemaining, null);
+  assert.equal(dl.idempotentReplay, false);
+  assert.equal(dl.resultUrl, null);
+});
+
+test('17. transcribeRaw defaults response_format to text so the Accept header cannot force VTT', async () => {
+  const bodies = [];
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async (_url, init) => {
+      bodies.push(init.body instanceof FormData ? Object.fromEntries(init.body.entries()) : JSON.parse(init.body));
+      return new Response('hi', { status: 200, headers: { 'content-type': 'text/plain' } });
+    },
+  });
+  await client.transcribeRaw({ audio_url: 'https://example.com/a.mp3' });
+  await client.transcribeRaw({ audio_url: 'https://example.com/a.mp3', response_format: 'vtt' });
+  await client.transcribeFileRaw({ data: new Uint8Array([1]), filename: 'a.mp3' });
+  assert.equal(bodies[0].response_format, 'text');
+  assert.equal(bodies[0].response, 'raw');
+  assert.equal(bodies[1].response_format, 'vtt');
+  assert.equal(bodies[2].response_format, 'text');
+});
+
+test('18. multipart uploads carry bg_image_file and watermark_file as files', async () => {
+  const forms = [];
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async (_url, init) => {
+      forms.push(init.body);
+      return jsonResponse({ job_id: 'job_mp', status: 'succeeded', credits_used: 1 });
+    },
+  });
+  const png = { data: new Uint8Array([137, 80, 78, 71]), filename: 'a.png', contentType: 'image/png' };
+  await client.removeBackgroundFile(png, { bg_image_file: { data: new Uint8Array([9]), filename: 'bg.jpg', contentType: 'image/jpeg' }, crop: true });
+  await client.imageTransformFile(png, { watermark_file: { data: new Uint8Array([8]), filename: 'wm.png' }, watermark_position: 'tile' });
+  await client.imageTransformFile(png, { format: 'webp' });
+
+  const bg = forms[0].get('bg_image_file');
+  assert.ok(bg instanceof Blob);
+  assert.equal(bg.name, 'bg.jpg');
+  assert.equal(bg.type, 'image/jpeg');
+  assert.equal(forms[0].get('crop'), 'true');
+  const wm = forms[1].get('watermark_file');
+  assert.ok(wm instanceof Blob);
+  assert.equal(wm.name, 'wm.png');
+  assert.equal(forms[1].get('watermark_position'), 'tile');
+  assert.equal(forms[2].has('watermark_file'), false);
+});
+
+test('19. body-read timeout/socket failures map to SporkTimeoutError/SporkNetworkError, not invalid_response', async () => {
+  const failingBody = (name) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          const err = new Error('body failed');
+          err.name = name;
+          controller.error(err);
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  const timeoutClient = new SporkClient({ apiKey: 'spork_live_abc123', fetchImpl: async () => failingBody('TimeoutError') });
+  await assert.rejects(() => timeoutClient.getBalance(), (err) => err instanceof SporkTimeoutError && err instanceof SporkError);
+  await assert.rejects(() => timeoutClient.screenshotBinary({ url: 'https://example.com' }), SporkTimeoutError);
+
+  const resetClient = new SporkClient({ apiKey: 'spork_live_abc123', fetchImpl: async () => failingBody('Error') });
+  await assert.rejects(() => resetClient.getBalance(), SporkNetworkError);
+
+  // Caller aborts still surface the caller's own reason.
+  const ac = new AbortController();
+  const reason = new Error('user cancelled');
+  const abortClient = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async () => {
+      ac.abort(reason);
+      return failingBody('AbortError');
+    },
+  });
+  await assert.rejects(() => abortClient.getBalance({ signal: ac.signal }), (err) => err.name === 'AbortError' && !(err instanceof SporkError));
+});
+
+test('20. timeout still applies with a caller signal when AbortSignal.any is unavailable', async () => {
+  const original = AbortSignal.any;
+  AbortSignal.any = undefined;
+  try {
+    const client = new SporkClient({
+      apiKey: 'spork_live_abc123',
+      timeoutMs: 1_000,
+      maxRetries: 0,
+      fetchImpl: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        }),
+    });
+    const ac = new AbortController();
+    await assert.rejects(() => client.getBalance({ signal: ac.signal }), SporkTimeoutError);
+
+    const ac2 = new AbortController();
+    const p = client.getBalance({ signal: ac2.signal });
+    const reason = new Error('stop');
+    ac2.abort(reason);
+    await assert.rejects(() => p, (err) => err === reason);
+  } finally {
+    AbortSignal.any = original;
+  }
+});
+
+test('21. job id path segments reject empty / dot segments and percent-encode the rest', async () => {
+  const urls = [];
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    fetchImpl: async (url) => {
+      urls.push(url);
+      return jsonResponse({ job_id: 'x', tool: 'screenshot', variant: null, status: 'succeeded', credits_used: 1 });
+    },
+  });
+  for (const bad of ['', '.', '..']) {
+    await assert.rejects(() => client.getJob(bad), TypeError);
+    await assert.rejects(() => client.deleteJob(bad), TypeError);
+    await assert.rejects(() => client.downloadJob(bad), TypeError);
+  }
+  await client.getJob('a/b?c');
+  assert.equal(urls[0], 'https://api.spork.run/v1/jobs/a%2Fb%3Fc');
+});
+
+test('22. billing checkout, portal and subscriptions hit the right endpoints and never retry POSTs', async () => {
+  const calls = [];
+  const client = new SporkClient({
+    apiKey: 'spork_live_abc123',
+    autoIdempotencyKey: true,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined, idem: init.headers['Idempotency-Key'] });
+      if (url.endsWith('/checkout') && calls.length === 1) return jsonResponse({ error: 'upstream' }, 503);
+      if (url.endsWith('/checkout')) return jsonResponse({ checkout_url: 'https://checkout.stripe.com/x', session_id: 'cs_1', pack_id: '2k', credits: 2000, price_usd: 10 });
+      if (url.endsWith('/portal')) return jsonResponse({ portal_url: 'https://billing.stripe.com/p' });
+      return jsonResponse({ subscriptions: [] });
+    },
+  });
+  const input = { pack_id: '2k', success_url: 'https://app.example/ok', cancel_url: 'https://app.example/cancel' };
+  await assert.rejects(() => client.createBillingCheckout(input), (err) => err instanceof SporkApiError && err.status === 503);
+  assert.equal(calls.length, 1, 'checkout POST must not be retried');
+  assert.equal(calls[0].idem, undefined);
+  const co = await client.createBillingCheckout(input);
+  assert.equal(co.checkout_url, 'https://checkout.stripe.com/x');
+  assert.deepEqual(calls[1].body, input);
+  const portal = await client.createBillingPortal({ return_url: 'https://app.example' });
+  assert.equal(portal.portal_url, 'https://billing.stripe.com/p');
+  assert.equal(calls[2].url, 'https://api.spork.run/v1/billing/portal');
+  const subs = await client.listBillingSubscriptions();
+  assert.deepEqual(subs.subscriptions, []);
+  assert.equal(calls[3].url, 'https://api.spork.run/v1/billing/subscriptions');
+  assert.equal(calls[3].method, 'GET');
 });

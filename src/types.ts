@@ -606,7 +606,7 @@ export type WebhookFormat =
 export interface TestWebhookResponse {
   delivery_id: string;
   delivered: boolean;
-  format?: string;
+  format?: WebhookFormat;
   attempts: number;
   http_status: number | null;
   latency_ms: number;
@@ -625,5 +625,47 @@ export interface ListWebhookDeliveriesResponse {
     error_message: string | null;
     latency_ms: number | null;
     created_at: string;
+  }>;
+}
+
+
+export type CreditPackId = "2k" | "11k" | "25k" | "150k";
+
+export type SubscriptionPlanId = "starter" | "builder" | "growth" | "scale";
+
+/** Pass exactly one of `pack_id` (one-time credit pack) or `plan_id` (monthly subscription). */
+export interface CreateBillingCheckoutRequest {
+  pack_id?: CreditPackId;
+  plan_id?: SubscriptionPlanId;
+  success_url: string;
+  cancel_url: string;
+}
+
+export interface CreateBillingCheckoutResponse {
+  checkout_url: string;
+  session_id: string;
+  pack_id?: CreditPackId;
+  plan_id?: SubscriptionPlanId;
+  credits: number;
+  price_usd: number;
+}
+
+export interface CreateBillingPortalRequest {
+  return_url: string;
+}
+
+export interface CreateBillingPortalResponse {
+  portal_url: string;
+}
+
+export interface ListBillingSubscriptionsResponse {
+  subscriptions: Array<{
+    plan_id: SubscriptionPlanId;
+    plan_name: string;
+    credits: number;
+    monthly_price_cents: number;
+    status: string;
+    cancel_at_period_end: boolean;
+    current_period_end: string | null;
   }>;
 }

@@ -3,6 +3,11 @@ import { DEFAULT_BASE_URL, Endpoints, type JobStatus, type Tool } from './consta
 import { SporkApiError, SporkNetworkError, SporkTimeoutError } from './errors.js';
 import type {
   BillingPacksResponse,
+  CreateBillingCheckoutRequest,
+  CreateBillingCheckoutResponse,
+  CreateBillingPortalRequest,
+  CreateBillingPortalResponse,
+  ListBillingSubscriptionsResponse,
   EstimateCostRequest,
   EstimateCostResponse,
   GenerateImageRequest,
@@ -75,12 +80,31 @@ export interface FileUpload {
   contentType?: string;
 }
 
+/** Fields for `removeBackgroundFile*`: every JSON option plus an optional uploaded background image. */
+export type RemoveBackgroundFileInput = Omit<RemoveBackgroundRequest, 'image_url' | 'image_file_b64'> & {
+  /** Background image to composite the cutout onto (multipart `bg_image_file`). */
+  bg_image_file?: FileUpload;
+};
+
+/** Fields for `imageTransformFile*`: every JSON option plus an optional uploaded watermark image. */
+export type TransformImageFileInput = Omit<TransformImageRequest, 'image_url' | 'image_file_b64'> & {
+  /** Watermark image to overlay (multipart `watermark_file`). */
+  watermark_file?: FileUpload;
+};
+
 export interface BinaryResult {
   bytes: Uint8Array;
   contentType: string;
+  /** `X-Job-Id`. */
   jobId: string | null;
+  /** `X-Credits-Charged` (0 when absent, e.g. on `downloadJob`). */
   creditsCharged: number;
+  /** Signed 24h download URL from `X-Result-Url`; null when `store: false` or absent. */
   resultUrl: string | null;
+  /** Spendable credits left after this call (`X-Credits-Remaining`); null when absent. */
+  creditsRemaining: number | null;
+  /** True when the server replayed a prior result for the same Idempotency-Key (`Idempotent-Replayed`). */
+  idempotentReplay: boolean;
 }
 
 export interface RawTextResult {
@@ -88,6 +112,45 @@ export interface RawTextResult {
   contentType: string;
   jobId: string | null;
   creditsCharged: number;
+  /** Signed 24h download URL from `X-Result-Url`; null when `store: false` or absent. */
+  resultUrl: string | null;
+  /** Spendable credits left after this call (`X-Credits-Remaining`); null when absent. */
+  creditsRemaining: number | null;
+  /** True when the server replayed a prior result for the same Idempotency-Key. */
+  idempotentReplay: boolean;
+}
+
+/** Optional secondary files for multipart uploads, keyed by the server's form field name. */
+type ExtraFiles = Record<string, FileUpload | undefined>;
+
+function intHeader(res: Response, name: string): number | null {
+  const raw = res.headers.get(name);
+  if (raw === null || raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+function resultHeaders(res: Response): Pick<BinaryResult, 'jobId' | 'creditsCharged' | 'resultUrl' | 'creditsRemaining' | 'idempotentReplay'> {
+  const resultUrl = res.headers.get('x-result-url');
+  return {
+    jobId: res.headers.get('x-job-id'),
+    creditsCharged: intHeader(res, 'x-credits-charged') ?? 0,
+    resultUrl: resultUrl ? resultUrl : null,
+    creditsRemaining: intHeader(res, 'x-credits-remaining'),
+    idempotentReplay: (res.headers.get('idempotent-replayed') ?? '').toLowerCase() === 'true',
+  };
+}
+
+/** Rejects ids that would collapse or escape the path segment (empty, "." or ".."). */
+function pathSegment(name: string, value: string): string {
+  if (typeof value !== 'string' || value === '' || value === '.' || value === '..') {
+    throw new TypeError(`${name} must be a non-empty string.`);
+  }
+  return encodeURIComponent(value);
+}
+
+function isTimeoutLike(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
 }
 
 function readEnvApiKey(): string | undefined {
@@ -129,26 +192,40 @@ function combineSignals(timeoutMs: number, callerSignal?: AbortSignal): AbortSig
   if (typeof AbortSignal.any === 'function') {
     return AbortSignal.any([callerSignal, timeoutSignal]);
   }
-  return callerSignal;
+  // Node < 20.3 and older browsers lack AbortSignal.any: keep both the caller abort and the timeout.
+  const controller = new AbortController();
+  const forward = (source: AbortSignal) => () => controller.abort(source.reason);
+  if (callerSignal.aborted) controller.abort(callerSignal.reason);
+  else {
+    callerSignal.addEventListener('abort', forward(callerSignal), { once: true });
+    timeoutSignal.addEventListener('abort', forward(timeoutSignal), { once: true });
+  }
+  return controller.signal;
+}
+
+function toBlob(file: FileUpload): Blob {
+  if (file.data instanceof Blob) return file.data;
+  if (file.data instanceof ArrayBuffer) {
+    return new Blob([file.data], { type: file.contentType ?? 'application/octet-stream' });
+  }
+  const copy = new Uint8Array(file.data.byteLength);
+  copy.set(file.data);
+  return new Blob([copy], { type: file.contentType ?? 'application/octet-stream' });
 }
 
 function buildMultipartForm(
   fieldName: string,
   file: FileUpload,
-  fields?: Record<string, unknown>
+  fields?: Record<string, unknown>,
+  extraFiles?: ExtraFiles
 ): FormData {
   const form = new FormData();
-  let blob: Blob;
-  if (file.data instanceof Blob) {
-    blob = file.data;
-  } else if (file.data instanceof ArrayBuffer) {
-    blob = new Blob([file.data], { type: file.contentType ?? 'application/octet-stream' });
-  } else {
-    const copy = new Uint8Array(file.data.byteLength);
-    copy.set(file.data);
-    blob = new Blob([copy], { type: file.contentType ?? 'application/octet-stream' });
+  form.append(fieldName, toBlob(file), file.filename);
+  if (extraFiles) {
+    for (const [k, extra] of Object.entries(extraFiles)) {
+      if (extra) form.append(k, toBlob(extra), extra.filename);
+    }
   }
-  form.append(fieldName, blob, file.filename);
   if (fields) {
     for (const [k, v] of Object.entries(fields)) {
       if (v === undefined || v === null) continue;
@@ -263,7 +340,7 @@ export class SporkClient {
         await abortableSleep(waitMs, callerSignal);
       } catch (err) {
         if (callerSignal?.aborted) throw err;
-        const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        const isTimeout = isTimeoutLike(err);
         if (!canRetry || i === attempts - 1) {
           if (isTimeout) {
             throw new SporkTimeoutError(`Spork API request timed out after ${this.timeoutMs}ms.`, { cause: err });
@@ -277,6 +354,42 @@ export class SporkClient {
       }
     }
     return lastRes!;
+  }
+
+  /**
+   * Reads a response body under the same per-attempt deadline as the request. A deadline or
+   * socket failure mid-body surfaces as SporkTimeoutError / SporkNetworkError (never as a bogus
+   * invalid_response); a caller abort re-throws the caller's own reason untouched.
+   */
+  private async readBody<T>(read: () => Promise<T>, callerSignal?: AbortSignal): Promise<T> {
+    try {
+      return await read();
+    } catch (err) {
+      if (callerSignal?.aborted) throw err;
+      if (isTimeoutLike(err)) {
+        throw new SporkTimeoutError(`Spork API request timed out after ${this.timeoutMs}ms.`, { cause: err });
+      }
+      throw new SporkNetworkError(err instanceof Error ? err.message : 'Spork API network error.', { cause: err });
+    }
+  }
+
+  private async parseJsonObject<T>(res: Response, callerSignal?: AbortSignal): Promise<T> {
+    const text = await this.readBody(() => res.text(), callerSignal);
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('non-object');
+      return parsed as T;
+    } catch {
+      throw new SporkApiError(
+        res.status,
+        'invalid_response',
+        'Non-JSON response on 2xx status.',
+        res.headers.get('x-request-id'),
+        {},
+        parseRetryAfter(res.headers.get('retry-after')),
+        text ? text.slice(0, 2_000) : null
+      );
+    }
   }
 
   private async decodeError(res: Response): Promise<SporkApiError> {
@@ -328,16 +441,7 @@ export class SporkClient {
       opts?.signal
     );
     if (!res.ok) throw await this.decodeError(res);
-
-    const reqId = res.headers.get('x-request-id');
-    const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
-    try {
-      const parsed = (await res.json()) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('non-object');
-      return parsed as T;
-    } catch {
-      throw new SporkApiError(res.status, 'invalid_response', 'Non-JSON response on 2xx status.', reqId, {}, retryAfter);
-    }
+    return this.parseJsonObject<T>(res, opts?.signal);
   }
 
   private async requestMultipartJson<T>(
@@ -345,7 +449,8 @@ export class SporkClient {
     fileField: string,
     file: FileUpload,
     fields?: Record<string, unknown>,
-    opts?: CallOptions
+    opts?: CallOptions,
+    extraFiles?: ExtraFiles
   ): Promise<T> {
     const cleanPath = path.split('?')[0] ?? path;
     const idempotencyKey = this.resolveIdempotencyKey('POST', cleanPath, opts);
@@ -359,20 +464,12 @@ export class SporkClient {
     const canRetry = Boolean(idempotencyKey) && IDEMPOTENT_TOOL_PATHS.has(cleanPath);
     const res = await this.fetchWithRetry(
       `${this.baseUrl}${path}`,
-      () => ({ method: 'POST', headers, body: buildMultipartForm(fileField, file, fields) }),
+      () => ({ method: 'POST', headers, body: buildMultipartForm(fileField, file, fields, extraFiles) }),
       canRetry,
       opts?.signal
     );
     if (!res.ok) throw await this.decodeError(res);
-    const reqId = res.headers.get('x-request-id');
-    const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
-    try {
-      const parsed = (await res.json()) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('non-object');
-      return parsed as T;
-    } catch {
-      throw new SporkApiError(res.status, 'invalid_response', 'Non-JSON response on 2xx status.', reqId, {}, retryAfter);
-    }
+    return this.parseJsonObject<T>(res, opts?.signal);
   }
 
   private async requestBinary(
@@ -400,13 +497,10 @@ export class SporkClient {
       opts?.signal
     );
     if (!res.ok) throw await this.decodeError(res);
-    const resultUrl = res.headers.get('x-result-url');
     return {
-      bytes: new Uint8Array(await res.arrayBuffer()),
+      bytes: new Uint8Array(await this.readBody(() => res.arrayBuffer(), opts?.signal)),
       contentType: res.headers.get('content-type') ?? 'application/octet-stream',
-      jobId: res.headers.get('x-job-id'),
-      creditsCharged: Number(res.headers.get('x-credits-charged') ?? 0),
-      resultUrl: resultUrl ? resultUrl : null,
+      ...resultHeaders(res),
     };
   }
 
@@ -415,7 +509,8 @@ export class SporkClient {
     fileField: string,
     file: FileUpload,
     fields?: Record<string, unknown>,
-    opts?: CallOptions
+    opts?: CallOptions,
+    extraFiles?: ExtraFiles
   ): Promise<BinaryResult> {
     const cleanPath = path.split('?')[0] ?? path;
     const idempotencyKey = this.resolveIdempotencyKey('POST', cleanPath, opts);
@@ -429,18 +524,15 @@ export class SporkClient {
     const canRetry = Boolean(idempotencyKey) && IDEMPOTENT_TOOL_PATHS.has(cleanPath);
     const res = await this.fetchWithRetry(
       `${this.baseUrl}${path}`,
-      () => ({ method: 'POST', headers, body: buildMultipartForm(fileField, file, fields) }),
+      () => ({ method: 'POST', headers, body: buildMultipartForm(fileField, file, fields, extraFiles) }),
       canRetry,
       opts?.signal
     );
     if (!res.ok) throw await this.decodeError(res);
-    const resultUrl = res.headers.get('x-result-url');
     return {
-      bytes: new Uint8Array(await res.arrayBuffer()),
+      bytes: new Uint8Array(await this.readBody(() => res.arrayBuffer(), opts?.signal)),
       contentType: res.headers.get('content-type') ?? 'application/octet-stream',
-      jobId: res.headers.get('x-job-id'),
-      creditsCharged: Number(res.headers.get('x-credits-charged') ?? 0),
-      resultUrl: resultUrl ? resultUrl : null,
+      ...resultHeaders(res),
     };
   }
 
@@ -470,10 +562,9 @@ export class SporkClient {
     );
     if (!res.ok) throw await this.decodeError(res);
     return {
-      text: await res.text(),
+      text: await this.readBody(() => res.text(), opts?.signal),
       contentType: res.headers.get('content-type') ?? 'text/plain; charset=utf-8',
-      jobId: res.headers.get('x-job-id'),
-      creditsCharged: Number(res.headers.get('x-credits-charged') ?? 0),
+      ...resultHeaders(res),
     };
   }
 
@@ -501,16 +592,16 @@ export class SporkClient {
     return this.requestJson('GET', qs ? `${Endpoints.JOBS}?${qs}` : Endpoints.JOBS, undefined, opts);
   }
 
-  getJob(jobId: string, opts?: CallOptions): Promise<GetJobResponse> {
-    return this.requestJson('GET', `${Endpoints.JOBS}/${encodeURIComponent(jobId)}`, undefined, opts);
+  async getJob(jobId: string, opts?: CallOptions): Promise<GetJobResponse> {
+    return this.requestJson('GET', `${Endpoints.JOBS}/${pathSegment('jobId', jobId)}`, undefined, opts);
   }
 
-  deleteJob(jobId: string, opts?: CallOptions): Promise<PurgeJobResponse> {
-    return this.requestJson('DELETE', `${Endpoints.JOBS}/${encodeURIComponent(jobId)}`, undefined, opts);
+  async deleteJob(jobId: string, opts?: CallOptions): Promise<PurgeJobResponse> {
+    return this.requestJson('DELETE', `${Endpoints.JOBS}/${pathSegment('jobId', jobId)}`, undefined, opts);
   }
 
-  downloadJob(jobId: string, opts?: CallOptions): Promise<BinaryResult> {
-    return this.requestBinary('GET', `${Endpoints.JOBS}/${encodeURIComponent(jobId)}/download`, undefined, opts);
+  async downloadJob(jobId: string, opts?: CallOptions): Promise<BinaryResult> {
+    return this.requestBinary('GET', `${Endpoints.JOBS}/${pathSegment('jobId', jobId)}/download`, undefined, opts);
   }
 
   getUsage(days = 30, opts?: CallOptions): Promise<UsageResponse> {
@@ -529,20 +620,24 @@ export class SporkClient {
     return this.requestBinary('POST', Endpoints.BG_REMOVE, { ...input, response: 'binary' }, opts);
   }
 
+  /** Multipart upload. Pass `bg_image_file` to composite onto an uploaded background image. */
   removeBackgroundFile(
     file: FileUpload,
-    input: Omit<RemoveBackgroundRequest, 'image_url' | 'image_file_b64'> = {},
+    input: RemoveBackgroundFileInput = {},
     opts?: CallOptions
   ): Promise<RemoveBackgroundResponse> {
-    return this.requestMultipartJson(Endpoints.BG_REMOVE, 'image_file', file, { ...input, response: 'json' }, opts);
+    const { bg_image_file, ...fields } = input;
+    return this.requestMultipartJson(Endpoints.BG_REMOVE, 'image_file', file, { ...fields, response: 'json' }, opts, { bg_image_file });
   }
 
+  /** Multipart upload returning raw image bytes. Pass `bg_image_file` to composite onto an uploaded background. */
   removeBackgroundFileBinary(
     file: FileUpload,
-    input: Omit<RemoveBackgroundRequest, 'image_url' | 'image_file_b64'> = {},
+    input: RemoveBackgroundFileInput = {},
     opts?: CallOptions
   ): Promise<BinaryResult> {
-    return this.requestMultipartBinary(Endpoints.BG_REMOVE, 'image_file', file, { ...input, response: 'binary' }, opts);
+    const { bg_image_file, ...fields } = input;
+    return this.requestMultipartBinary(Endpoints.BG_REMOVE, 'image_file', file, { ...fields, response: 'binary' }, opts, { bg_image_file });
   }
 
   imageTransform(input: TransformImageRequest, opts?: CallOptions): Promise<TransformImageResponse> {
@@ -553,20 +648,24 @@ export class SporkClient {
     return this.requestBinary('POST', Endpoints.IMAGE, { ...input, response: 'binary' }, opts);
   }
 
+  /** Multipart upload. Pass `watermark_file` to overlay an uploaded watermark image. */
   imageTransformFile(
     file: FileUpload,
-    input: Omit<TransformImageRequest, 'image_url' | 'image_file_b64'> = {},
+    input: TransformImageFileInput = {},
     opts?: CallOptions
   ): Promise<TransformImageResponse> {
-    return this.requestMultipartJson(Endpoints.IMAGE, 'image_file', file, { ...input, response: 'json' }, opts);
+    const { watermark_file, ...fields } = input;
+    return this.requestMultipartJson(Endpoints.IMAGE, 'image_file', file, { ...fields, response: 'json' }, opts, { watermark_file });
   }
 
+  /** Multipart upload returning raw image bytes. Pass `watermark_file` to overlay an uploaded watermark image. */
   imageTransformFileBinary(
     file: FileUpload,
-    input: Omit<TransformImageRequest, 'image_url' | 'image_file_b64'> = {},
+    input: TransformImageFileInput = {},
     opts?: CallOptions
   ): Promise<BinaryResult> {
-    return this.requestMultipartBinary(Endpoints.IMAGE, 'image_file', file, { ...input, response: 'binary' }, opts);
+    const { watermark_file, ...fields } = input;
+    return this.requestMultipartBinary(Endpoints.IMAGE, 'image_file', file, { ...fields, response: 'binary' }, opts, { watermark_file });
   }
 
   htmlToPdf(input: HtmlToPdfRequest, opts?: CallOptions): Promise<HtmlToPdfResponse> {
@@ -603,7 +702,10 @@ export class SporkClient {
   ): Promise<RawTextResult> {
     return this.requestRawText(
       Endpoints.TRANSCRIBE,
-      () => ({ body: JSON.stringify({ ...input, response: 'raw' }), contentType: 'application/json' }),
+      () => ({
+        body: JSON.stringify({ ...input, response_format: input.response_format ?? 'text', response: 'raw' }),
+        contentType: 'application/json',
+      }),
       opts
     );
   }
@@ -623,7 +725,9 @@ export class SporkClient {
   ): Promise<RawTextResult> {
     return this.requestRawText(
       Endpoints.TRANSCRIBE,
-      () => ({ body: buildMultipartForm('file', file, { ...input, response: 'raw' }) }),
+      () => ({
+        body: buildMultipartForm('file', file, { ...input, response_format: input.response_format ?? 'text', response: 'raw' }),
+      }),
       opts
     );
   }
@@ -634,6 +738,24 @@ export class SporkClient {
 
   generateImageBinary(input: GenerateImageRequest, opts?: CallOptions): Promise<BinaryResult> {
     return this.requestBinary('POST', Endpoints.IMAGE_GENERATE, { ...input, response: 'binary' }, opts);
+  }
+
+  /**
+   * Create a Stripe Checkout session for a one-time credit pack (`pack_id`) or a monthly plan
+   * (`plan_id`) and return its `checkout_url`. Owner/billing credentials only; never retried.
+   */
+  createBillingCheckout(input: CreateBillingCheckoutRequest, opts?: CallOptions): Promise<CreateBillingCheckoutResponse> {
+    return this.requestJson('POST', Endpoints.BILLING_CHECKOUT, input, opts);
+  }
+
+  /** Create a Stripe Billing Portal session (manage or cancel subscriptions, invoices). Owner/billing credentials only. */
+  createBillingPortal(input: CreateBillingPortalRequest, opts?: CallOptions): Promise<CreateBillingPortalResponse> {
+    return this.requestJson('POST', Endpoints.BILLING_PORTAL, input, opts);
+  }
+
+  /** List the workspace's monthly subscriptions. Owner/billing credentials only. */
+  listBillingSubscriptions(opts?: CallOptions): Promise<ListBillingSubscriptionsResponse> {
+    return this.requestJson('GET', Endpoints.BILLING_SUBSCRIPTIONS, undefined, opts);
   }
 
   getWebhookSecret(opts?: CallOptions): Promise<WebhookSecretResponse> {
