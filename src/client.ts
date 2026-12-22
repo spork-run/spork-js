@@ -38,7 +38,7 @@ import type {
   WebhookSecretResponse,
 } from './types.js';
 
-export const SDK_VERSION = '0.3.0';
+export const SDK_VERSION = '0.4.0';
 const SDK_HEADER = `spork-js/${SDK_VERSION}`;
 
 const IDEMPOTENT_TOOL_PATHS = new Set<string>([
