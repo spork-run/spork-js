@@ -470,6 +470,7 @@ test('16. binary + raw results expose X-Credits-Remaining, Idempotent-Replayed a
           'x-credits-remaining': '998',
           'x-result-url': 'https://api.spork.run/r/abc',
           'idempotent-replayed': 'true',
+          'x-partial-load': 'true',
         },
       });
     },
@@ -477,6 +478,7 @@ test('16. binary + raw results expose X-Credits-Remaining, Idempotent-Replayed a
   const bin = await client.screenshotBinary({ url: 'https://example.com' });
   assert.equal(bin.creditsRemaining, 998);
   assert.equal(bin.idempotentReplay, true);
+  assert.equal(bin.partialLoad, true);
   assert.equal(bin.resultUrl, 'https://api.spork.run/r/abc');
   const raw = await client.transcribeRaw({ audio_url: 'https://example.com/a.mp3' });
   assert.equal(raw.creditsRemaining, 998);
@@ -491,6 +493,7 @@ test('16. binary + raw results expose X-Credits-Remaining, Idempotent-Replayed a
   assert.equal(dl.creditsCharged, 0);
   assert.equal(dl.creditsRemaining, null);
   assert.equal(dl.idempotentReplay, false);
+  assert.equal(dl.partialLoad, false);
   assert.equal(dl.resultUrl, null);
 });
 
