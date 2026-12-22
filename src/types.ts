@@ -1,4 +1,4 @@
-// Generated from OpenAPI 0.8.0 (fcf704e4e868). Do not edit manually.
+// Generated from OpenAPI 0.8.0 (071b9ec9fb9e). Do not edit manually.
 
 export interface RemoveBackgroundRequest {
   image_url?: string;
@@ -36,6 +36,8 @@ export interface RemoveBackgroundResponse {
   expires_at: string | null;
   content_type: string;
   output_bytes: number;
+  /** True when the image came back in a different format from the one requested; see the content type. */
+  format_fallback?: boolean;
   credits_used: number;
   balance_remaining: number;
   latency_ms: number;
@@ -72,6 +74,8 @@ export interface TransformImageResponse {
   expires_at: string | null;
   content_type: string;
   output_bytes: number;
+  /** True when the image came back in a different format from the one requested; see the content type. */
+  format_fallback?: boolean;
   credits_used: number;
   balance_remaining: number;
   latency_ms: number;
@@ -132,6 +136,8 @@ export interface HtmlToPdfResponse {
   expires_at: string | null;
   content_type: string;
   output_bytes: number;
+  /** True when the page was still loading at the wait limit, so late content may be missing. */
+  partial_load?: boolean;
   credits_used: number;
   balance_remaining: number;
   latency_ms: number;
@@ -192,6 +198,8 @@ export interface ScreenshotWebsiteResponse {
   expires_at: string | null;
   content_type: string;
   output_bytes: number;
+  /** True when the page was still loading at the wait limit, so late content may be missing. */
+  partial_load?: boolean;
   credits_used: number;
   balance_remaining: number;
   latency_ms: number;
@@ -233,6 +241,10 @@ export interface UrlToMarkdownResponse {
   markdown: string;
   url: string | null;
   expires_at: string | null;
+  /** True when the page was still loading at the wait limit, so late content may be missing. */
+  partial_load?: boolean;
+  /** HTTP status the page answered with, when the browser reported one. */
+  http_status?: number;
   credits_used: number;
   balance_remaining: number;
   latency_ms: number;
@@ -274,6 +286,10 @@ export interface UrlToJsonResponse {
   data: Record<string, unknown>;
   url: string | null;
   expires_at: string | null;
+  /** True when the page was still loading at the wait limit, so late content may be missing. */
+  partial_load?: boolean;
+  /** HTTP status the page answered with, when the browser reported one. */
+  http_status?: number;
   credits_used: number;
   balance_remaining: number;
   latency_ms: number;
@@ -495,6 +511,12 @@ export interface GetJobResponse {
     timestamps?: string;
     segment_count?: number;
     word_count?: number;
+    /** True when the page was still loading at the wait limit, so late content may be missing. */
+    partial_load?: boolean;
+    /** HTTP status the page answered with, when the browser reported one. */
+    http_status?: number;
+    /** True when the image came back in a different format from the one requested; see the content type. */
+    format_fallback?: boolean;
   };
   created_at?: string;
   completed_at?: string | null;
@@ -622,6 +644,8 @@ export interface ListWebhookDeliveriesResponse {
     attempts: number;
     http_status: number | null;
     ok: boolean;
+    /** `pending` while the delivery is in progress, `interrupted` when it was cut off. */
+    status: 'delivered' | 'failed' | 'pending' | 'interrupted';
     error_message: string | null;
     latency_ms: number | null;
     created_at: string;

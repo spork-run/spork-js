@@ -1,4 +1,4 @@
-// Generated from OpenAPI 0.8.0 (fcf704e4e868). Do not edit manually.
+// Generated from OpenAPI 0.8.0 (071b9ec9fb9e). Do not edit manually.
 
 export const API_VERSION = "0.8.0" as const;
 export const DEFAULT_BASE_URL = 'https://api.spork.run' as const;

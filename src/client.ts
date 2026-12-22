@@ -38,7 +38,7 @@ import type {
   WebhookSecretResponse,
 } from './types.js';
 
-export const SDK_VERSION = '0.3.0';
+export const SDK_VERSION = '0.4.0';
 const SDK_HEADER = `spork-js/${SDK_VERSION}`;
 
 const IDEMPOTENT_TOOL_PATHS = new Set<string>([
@@ -105,6 +105,8 @@ export interface BinaryResult {
   creditsRemaining: number | null;
   /** True when the server replayed a prior result for the same Idempotency-Key (`Idempotent-Replayed`). */
   idempotentReplay: boolean;
+  /** True when the page was still loading at the wait limit (`X-Partial-Load`). */
+  partialLoad: boolean;
 }
 
 export interface RawTextResult {
@@ -501,6 +503,7 @@ export class SporkClient {
       bytes: new Uint8Array(await this.readBody(() => res.arrayBuffer(), opts?.signal)),
       contentType: res.headers.get('content-type') ?? 'application/octet-stream',
       ...resultHeaders(res),
+      partialLoad: (res.headers.get('x-partial-load') ?? '').toLowerCase() === 'true',
     };
   }
 
@@ -533,6 +536,7 @@ export class SporkClient {
       bytes: new Uint8Array(await this.readBody(() => res.arrayBuffer(), opts?.signal)),
       contentType: res.headers.get('content-type') ?? 'application/octet-stream',
       ...resultHeaders(res),
+      partialLoad: (res.headers.get('x-partial-load') ?? '').toLowerCase() === 'true',
     };
   }
 
